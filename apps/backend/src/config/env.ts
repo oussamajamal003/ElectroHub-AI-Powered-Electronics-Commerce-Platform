@@ -283,8 +283,27 @@ function loadEnv(): Env {
   const parsed = envSchema.safeParse(process.env);
 
   if (!parsed.success) {
+    // Write the failing field names to stderr before the logger sanitizer strips them.
+    // The message contains only schema field names, never values.
+    const fieldErrors = parsed.error.flatten().fieldErrors;
+    const failingFields = Object.keys(fieldErrors);
+    const details = failingFields.map(field => {
+      const reasons = fieldErrors[field as keyof typeof fieldErrors];
+      return reasons?.length ? `${field}: ${reasons.join('; ')}` : field;
+    }).join(' | ');
+    try {
+      process.stderr.write(
+        JSON.stringify({
+          timestamp: new Date().toISOString(),
+          severity: 'error',
+          operation: 'env.validation_failed',
+          fields: failingFields,
+          details,
+        }) + '\n',
+      );
+    } catch { /* Stderr failure must not mask the main error. */ }
     // Throw a safe diagnostic so bootstrap can persist and flush startup evidence.
-    throw new Error(`Invalid environment configuration (${Object.keys(parsed.error.flatten().fieldErrors).join(', ')})`);
+    throw new Error(`Invalid environment configuration (${failingFields.join(', ')})`);
   }
 
   return parsed.data;
