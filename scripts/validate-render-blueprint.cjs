@@ -22,7 +22,7 @@ for (const service of services) {
 
 const api = services.find((service) => service.name === 'electrohub-api');
 const ai = services.find((service) => service.name === 'electrohub-ai');
-if (api.runtime !== 'node' || api.healthCheckPath !== '/health/ready' || api.buildCommand !== 'npm ci && npm run prisma:generate --workspace=@electrohub/backend && npm run build --workspace=@electrohub/frontend && npm run build --workspace=@electrohub/backend' || api.startCommand !== 'npm run start --workspace=@electrohub/backend') {
+if (api.runtime !== 'node' || api.healthCheckPath !== '/health/ready' || api.buildCommand !== 'npm ci --include=dev && npm run prisma:generate --workspace=@electrohub/backend && npm run build --workspace=@electrohub/backend' || api.startCommand !== 'npm run start --workspace=@electrohub/backend') {
   throw new Error('electrohub-api: build, start or health configuration is invalid');
 }
 if (ai.runtime !== 'docker' || ai.dockerfilePath !== './apps/ai-service/Dockerfile' || ai.dockerContext !== './apps/ai-service' || ai.healthCheckPath !== '/health') {

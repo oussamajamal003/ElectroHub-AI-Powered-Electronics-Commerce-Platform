@@ -8,7 +8,7 @@ services:
     plan: free
     branch: feature/06.3-production-infrastructure
     region: singapore
-    buildCommand: npm ci && npm run prisma:generate --workspace=@electrohub/backend && npm run build --workspace=@electrohub/frontend && npm run build --workspace=@electrohub/backend
+    buildCommand: npm ci --include=dev && npm run prisma:generate --workspace=@electrohub/backend && npm run build --workspace=@electrohub/backend
     startCommand: npm run start --workspace=@electrohub/backend
     healthCheckPath: /health/ready
     autoDeploy: false
@@ -29,6 +29,8 @@ services:
         sync: false
       - key: DB_RUNTIME_URL_SOURCE
         value: direct
+      - key: DB_SSL_CA_CERT_PATH
+        sync: false
       - key: JWT_SECRET
         sync: false
       - key: JWT_REFRESH_SECRET
@@ -54,11 +56,11 @@ services:
       - key: BREVO_SENDER_NAME
         value: ElectroHub
       - key: COMMERCE_EMAIL_ENQUEUE_ENABLED
-        value: false
+        value: true
       - key: COMMERCE_EMAIL_DISPATCH_ENABLED
-        value: false
+        value: true
       - key: COMMERCE_EMAIL_SEND_MODE
-        value: disabled
+        value: enabled
       - key: SUPABASE_URL
         sync: false
       - key: SUPABASE_PROJECT_REF
@@ -88,7 +90,7 @@ services:
       - key: VITE_STRIPE_PUBLISHABLE_KEY
         sync: false
       - key: VITE_IMAGE_SEARCH_ENABLED
-        value: false
+        value: true
 
   - type: web
     name: electrohub-ai
