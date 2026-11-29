@@ -135,7 +135,7 @@ export function isPublicProductionOrigin(value: string | undefined): boolean {
   }
 }
 
-const envSchema = z.object({
+export const envSchema = z.object({
   NODE_ENV: z
     .enum(['development', 'production', 'test'])
     .default('development'),
@@ -215,9 +215,19 @@ const envSchema = z.object({
         message: 'Google OAuth production settings must be configured together' });
     }
     if (googleConfigured && data.GOOGLE_REDIRECT_URI) {
-      const callback = new URL(data.GOOGLE_REDIRECT_URI);
-      const frontendOrigin = data.FRONTEND_URL ? new URL(data.FRONTEND_URL).origin : undefined;
-      if (!isPublicProductionOrigin(callback.origin) || callback.origin !== frontendOrigin || callback.pathname !== '/api/auth/google/callback' || callback.search || callback.hash) {
+      let callback: URL | undefined;
+      let frontendOrigin: string | undefined;
+      try {
+        callback = new URL(data.GOOGLE_REDIRECT_URI);
+      } catch {
+        callback = undefined;
+      }
+      try {
+        frontendOrigin = data.FRONTEND_URL ? new URL(data.FRONTEND_URL).origin : undefined;
+      } catch {
+        frontendOrigin = undefined;
+      }
+      if (!callback || !isPublicProductionOrigin(callback.origin) || callback.origin !== frontendOrigin || callback.pathname !== '/api/auth/google/callback' || callback.search || callback.hash) {
         ctx.addIssue({ code: z.ZodIssueCode.custom, path: ['GOOGLE_REDIRECT_URI'],
           message: 'GOOGLE_REDIRECT_URI must be a canonical public HTTPS origin plus the exact /api/auth/google/callback path' });
       }
