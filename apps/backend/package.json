@@ -42,7 +42,9 @@
     "catalog:expansion": "tsx scripts/catalog-expansion.ts",
     "catalog:expansion:finalize-media": "tsx scripts/catalog-expansion-finalize-media.ts",
     "catalog:expansion:api": "tsx scripts/catalog-expansion-api-smoke.ts",
-    "notifications:doctor": "tsx src/notification-doctor.ts"
+    "notifications:doctor": "tsx src/notification-doctor.ts",
+    "catalog:prod-import": "tsx scripts/prod-catalog-import.ts",
+    "catalog:prod-import:apply": "tsx scripts/prod-catalog-import.ts --apply"
   },
   "dependencies": {
     "@prisma/adapter-pg": "^6.12.0",
