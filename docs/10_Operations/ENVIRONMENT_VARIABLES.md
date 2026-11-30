@@ -2,7 +2,7 @@
 
 ## Google OAuth (Task 02.4-C)
 
-Backend-only `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET` and `GOOGLE_REDIRECT_URI` enable customer Google sign-in. Register GOOGLE_REDIRECT_URI exactly in the Google Web application client's authorized redirects. Development uses `http://localhost:3000/api/auth/google/callback`; production must use HTTPS. The callback must share the configured FRONTEND_URL origin through the API proxy. Set a strong JWT_SECRET (at least 16 characters); it also authenticates the five-minute OAuth transaction cookie. No additional provider-token session or linking-token secret is needed. Leave Google variables empty to keep the provider unavailable safely. Never put the client secret in frontend/Vite configuration.
+Backend-only `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET` and `GOOGLE_REDIRECT_URI` enable customer Google sign-in. Register GOOGLE_REDIRECT_URI exactly in the Google Web application client's authorized redirects. Development uses `http://localhost:3000/api/auth/google/callback`; production uses `https://electrohub-commerce.vercel.app/api/auth/google/callback`, served through the Vercel `/api/*` rewrite to Render. The callback must share the configured FRONTEND_URL origin. Customer auth cookie-setting and refresh/logout requests use that same frontend proxy origin; normal REST and Socket.IO traffic continues to use the configured Render origin. Set a strong JWT_SECRET (at least 16 characters); it also authenticates the five-minute OAuth transaction cookie. No additional provider-token session or linking-token secret is needed. Leave Google variables empty to keep the provider unavailable safely. Never put the client secret in frontend/Vite configuration.
 
 ## 1. Purpose
 

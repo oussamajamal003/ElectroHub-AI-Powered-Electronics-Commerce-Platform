@@ -42,7 +42,9 @@ export function GoogleAuthButton({ disabled, onBusyChange, onSuccess, onLinkingC
     const top = Math.max(0, window.screenY + (window.outerHeight - height) / 2);
     const channelId = crypto.randomUUID();
     const channel = typeof BroadcastChannel === 'undefined' ? null : new BroadcastChannel(`electrohub-google-${channelId}`);
-    popup.current = window.open(resolveApiUrl(`/api/auth/google/start?channel=${encodeURIComponent(channelId)}`), 'electrohub-google', `popup,width=${width},height=${height},left=${Math.round(left)},top=${Math.round(top)}`);
+    const startPath = `/api/auth/google/start?channel=${encodeURIComponent(channelId)}`;
+    const startUrl = import.meta.env.PROD ? new URL(startPath, window.location.origin).toString() : resolveApiUrl(startPath);
+    popup.current = window.open(startUrl, 'electrohub-google', `popup,width=${width},height=${height},left=${Math.round(left)},top=${Math.round(top)}`);
     if (!popup.current) { channel?.close(); setError('Allow popups to continue with Google.'); return; }
     active.current = true;
     setBusy(true);

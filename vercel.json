@@ -6,6 +6,8 @@
   "outputDirectory": "apps/frontend/dist",
   "devCommand": "npm run dev --workspace=@electrohub/frontend",
   "rewrites": [
+    { "source": "/api", "destination": "https://electrohub-api-0ub1.onrender.com/api" },
+    { "source": "/api/:path*", "destination": "https://electrohub-api-0ub1.onrender.com/api/:path*" },
     { "source": "/(.*)", "destination": "/index.html" }
   ]
 }

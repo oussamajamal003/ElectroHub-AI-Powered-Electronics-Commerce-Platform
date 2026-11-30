@@ -24,7 +24,7 @@ Use the repository root as the Vercel Root Directory.
 | Development Command | `npm run dev --workspace=@electrohub/frontend` |
 | Node.js | 22.19.0 from `.nvmrc` |
 
-The repository includes `vercel.json` and SPA fallback routing. Run `npm run validate:vercel` locally.
+The repository includes `vercel.json`: exact `/api` and `/api/:path*` rewrites proxy to the Render API before the SPA fallback. The rewrite preserves the full path, query, method, and request headers; Vercel forwards upstream redirects and `Set-Cookie` responses. Ordinary frontend REST and Socket.IO calls remain pointed directly at Render by the Vite origin settings. Customer cookie-authentication requests and Google OAuth use the same-origin proxy so the browser's HttpOnly cookies are available to both the callback and subsequent refresh/logout requests. Run `npm run validate:vercel` locally.
 
 ## Browser environment variables
 
@@ -56,11 +56,11 @@ REST requests use `VITE_API_BASE_URL + /api/...`. Socket.IO uses `VITE_SOCKET_UR
 
 ## OAuth
 
-`GOOGLE_REDIRECT_URI` belongs to the Render API service:
+`GOOGLE_REDIRECT_URI` is the frontend callback path, which Vercel proxies to the Render API:
 
-`https://REPLACE_WITH_RENDER_API_HOSTNAME/api/auth/google/callback`
+`https://electrohub-commerce.vercel.app/api/auth/google/callback`
 
-Register that exact URI in the Google OAuth Web application. `FRONTEND_URL` remains the Vercel origin. The provider dashboard and real callback cannot be verified without the operator-approved hostnames.
+Set `FRONTEND_URL=https://electrohub-commerce.vercel.app` and register that exact callback URI in the Google OAuth Web application's Authorized redirect URIs. The production callback, transaction cookie, and completion route all use the Vercel origin; start, callback, linking, and customer refresh/logout must pass through the proxy to preserve cookie scope. Google client credentials remain backend-only. The repository cannot verify the Google Cloud Console registration.
 
 ## Backend environment inventory
 
@@ -80,7 +80,7 @@ Storage: `SUPABASE_URL`, `SUPABASE_PROJECT_REF`, `SUPABASE_SECRET_KEY`, `PRODUCT
 
 AI: `AI_SERVICE_URL`, `AI_SERVICE_API_KEY`, `AI_SERVICE_ENVIRONMENT`, `AI_SERVICE_TIMEOUT_MS`. Generate a separate strong value and configure the same secret on both services.
 
-WebAuthn: `WEBAUTHN_RP_NAME`, `WEBAUTHN_RP_ID`, `WEBAUTHN_ORIGIN`. Set only after the Vercel hostname is approved; RP ID is the registrable domain, and origin is the exact HTTPS frontend origin.
+WebAuthn: set `WEBAUTHN_RP_ID=electrohub-commerce.vercel.app`, `WEBAUTHN_ORIGIN=https://electrohub-commerce.vercel.app`, and `WEBAUTHN_RP_NAME=ElectroHub`. The RP ID is the frontend hostname (a valid domain suffix of the exact HTTPS origin); registration and authentication share this configuration.
 
 Frontend build copies for the existing backend build: `VITE_API_BASE_URL`, `VITE_SOCKET_URL`, `VITE_STRIPE_PUBLISHABLE_KEY`, `VITE_IMAGE_SEARCH_ENABLED=false`.
 
@@ -97,17 +97,17 @@ Do not publish production artifacts or activate production inference as part of 
 3. Obtain the approved Vercel and Render hostnames.
 4. Confirm the exact Supabase production project and least-privilege database/storage identities.
 5. Generate and enter unique JWT, refresh, OTP, and AI shared secrets only in provider secret managers.
-6. Configure Google OAuth with the exact Render API callback URI.
+6. Configure Google OAuth with `https://electrohub-commerce.vercel.app/api/auth/google/callback` and verify the callback reaches Render through the Vercel rewrite.
 7. Configure a Stripe Test Mode hosted webhook endpoint and enter the endpoint-specific webhook secret.
 8. Keep Brevo dispatch, payment mutations, AI activation, migrations, and auto-deploy disabled until separately authorized.
 
 ## Remaining blockers
 
-- Final Vercel and Render hostnames are not verified.
+- The repository configuration now matches the supplied Vercel and Render hostnames, but active Vercel/Render dashboard settings are not accessible from this checkout.
 - Supabase production project identity and backup/recovery state are not authenticated.
 - Production database URLs and secrets do not exist in repository evidence.
 - Stripe hosted webhook identity is not configured.
-- Google OAuth provider callback is not registered.
+- Google OAuth provider callback registration is not verifiable from this checkout.
 - AI production release metadata and trust pin are not approved.
 - Hosted Render memory, cold-start, CPU, and 512 MB feasibility are not measured.
 - Docker image smoke test was not available locally.

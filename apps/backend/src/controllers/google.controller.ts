@@ -34,7 +34,7 @@ function configuration() {
   const localCallback = (env.NODE_ENV === 'development' || env.NODE_ENV === 'test') &&
     frontendOrigin === 'http://localhost:3000' &&
     (callback.origin === frontendOrigin || (env.NODE_ENV === 'development' && callback.origin === `http://localhost:${env.PORT}`));
-  if ((!localCallback && (callback.protocol !== 'https:' || callback.username || callback.password || callback.search || callback.hash)) || callback.pathname !== '/api/auth/google/callback') {
+  if ((!localCallback && (callback.protocol !== 'https:' || callback.origin !== frontendOrigin || callback.username || callback.password || callback.search || callback.hash)) || callback.pathname !== '/api/auth/google/callback') {
     throw new AppError('Google sign-in is currently unavailable.', 503, 'GOOGLE_NOT_CONFIGURED');
   }
   return { frontendOrigin, secret: env.JWT_SECRET };

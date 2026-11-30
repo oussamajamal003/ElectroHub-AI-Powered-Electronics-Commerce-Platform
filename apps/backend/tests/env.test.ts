@@ -87,6 +87,17 @@ describe('Environment loading', () => {
     expect(() => validateEnvironment({ ...source, GOOGLE_CLIENT_SECRET: undefined })).toThrow(/GOOGLE_REDIRECT_URI/);
   });
 
+  it('requires production WebAuthn origin and RP ID to match the browser frontend', () => {
+    const source = validProductionEnvironment();
+    source.FRONTEND_URL = 'https://electrohub-commerce.vercel.app';
+    source.WEBAUTHN_ORIGIN = source.FRONTEND_URL;
+    source.WEBAUTHN_RP_ID = 'electrohub-commerce.vercel.app';
+    expect(() => validateEnvironment(source)).not.toThrow();
+    expect(() => validateEnvironment({ ...source, WEBAUTHN_ORIGIN: 'https://attacker.example.com' })).toThrow(/WEBAUTHN_ORIGIN/);
+    expect(() => validateEnvironment({ ...source, WEBAUTHN_RP_ID: 'attacker.example.com' })).toThrow(/WEBAUTHN_RP_ID/);
+    expect(() => validateEnvironment({ ...source, WEBAUTHN_RP_ID: 'electrohub-commerce.vercel.app:443' })).toThrow(/WEBAUTHN_RP_ID/);
+  });
+
   it('rejects live Stripe secret keys in production configuration', () => {
     const source = validProductionEnvironment();
     expect(() => validateEnvironment({ ...source, STRIPE_SECRET_KEY: 'sk_live_never-allowed' })).toThrow(/STRIPE_SECRET_KEY/);

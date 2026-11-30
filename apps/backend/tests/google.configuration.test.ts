@@ -1,8 +1,11 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import request from 'supertest';
+vi.mock('../src/lib/prisma.js', () => ({ prisma: {} }));
 import app from '../src/app.js';
 import { env } from '../src/config/env.js';
 import { logger } from '../src/utils/logger.js';
+import { googleProvider } from '../src/providers/google.provider.js';
+import { GoogleService } from '../src/services/google.service.js';
 
 const original = { ...env };
 afterEach(() => { Object.assign(env, original); vi.restoreAllMocks(); });
@@ -30,6 +33,24 @@ describe('Google local callback configuration', () => {
     env.NODE_ENV = 'production';
     const response = await request(app).get('/api/auth/google/start').expect(303);
     expect(response.headers.location).toBe('http://localhost:3000/api/auth/google/complete');
+  });
+
+  it('uses the exact Vercel callback origin in the production Google authorization request', async () => {
+    configure();
+    env.NODE_ENV = 'production';
+    env.FRONTEND_URL = 'https://electrohub-commerce.vercel.app';
+    env.GOOGLE_REDIRECT_URI = 'https://electrohub-commerce.vercel.app/api/auth/google/callback';
+    const response = await request(app).get('/api/auth/google/start').expect(302);
+    expect(new URL(response.headers.location).searchParams.get('redirect_uri')).toBe(env.GOOGLE_REDIRECT_URI);
+  });
+
+  it('rejects a production callback URI that does not match the configured frontend origin', async () => {
+    configure();
+    env.NODE_ENV = 'production';
+    env.FRONTEND_URL = 'https://electrohub-commerce.vercel.app';
+    env.GOOGLE_REDIRECT_URI = 'https://electrohub-api-0ub1.onrender.com/api/auth/google/callback';
+    const response = await request(app).get('/api/auth/google/start').expect(303);
+    expect(response.headers.location).toBe('https://electrohub-commerce.vercel.app/api/auth/google/complete');
   });
 
   it('returns a sanitized failure without state or cookies', async () => {
@@ -60,5 +81,26 @@ describe('Google local callback configuration', () => {
     expect(completion.text).toContain(`electrohub-google-${channel}`);
     const replay = await agent.get('/api/auth/google/complete').expect(200);
     expect(replay.text).toContain('"status":"failure"');
+  });
+
+  it('completes a valid callback through the registered route and issues the customer refresh cookie', async () => {
+    configure();
+    vi.spyOn(googleProvider, 'verifyCode').mockResolvedValue({
+      sub: 'google-subject', email: 'customer@example.com', firstName: 'Google', lastName: 'Customer',
+    });
+    vi.spyOn(GoogleService.prototype, 'signIn').mockResolvedValue({
+      accessToken: 'test-access-token', refreshToken: 'test-refresh-token', user: {} as never,
+    } as never);
+
+    const agent = request.agent(app);
+    const start = await agent.get('/api/auth/google/start').expect(302);
+    const callback = await agent.get('/api/auth/google/callback')
+      .query({ state: new URL(start.headers.location).searchParams.get('state'), code: 'test-code' })
+      .expect(303);
+    expect(callback.headers.location).toBe('http://localhost:3000/api/auth/google/complete');
+    expect(callback.headers['set-cookie'].some((cookie: string) => cookie.startsWith('electrohub_customer_refresh='))).toBe(true);
+
+    const completion = await agent.get('/api/auth/google/complete').expect(200);
+    expect(completion.text).toContain('"status":"success"');
   });
 });

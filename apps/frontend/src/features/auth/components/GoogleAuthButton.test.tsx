@@ -20,7 +20,7 @@ describe('Google sign-in and secure linking UI', () => {
     vi.spyOn(window, 'open').mockReturnValue(popup as unknown as Window);
     vi.mocked(authApi.linkGoogle).mockResolvedValue(undefined);
   });
-  afterEach(() => vi.unstubAllGlobals());
+  afterEach(() => { vi.unstubAllGlobals(); vi.unstubAllEnvs(); });
   const open = async () => {
     render(<GoogleAuthButton onBusyChange={busy} onSuccess={success} />);
     await userEvent.click(screen.getByRole('button', { name: 'Continue with Google' }));
@@ -32,6 +32,12 @@ describe('Google sign-in and secure linking UI', () => {
     expect(success).not.toHaveBeenCalled();
     respond('success');
     await waitFor(() => expect(success).toHaveBeenCalledOnce());
+  });
+  it('starts production Google sign-in through the frontend-origin API proxy', async () => {
+    vi.stubEnv('PROD', true);
+    await open();
+    expect(window.open).toHaveBeenCalledWith(expect.stringMatching(/^https?:\/\/[^/]+\/api\/auth\/google\/start\?channel=/),
+      'electrohub-google', expect.stringContaining('popup'));
   });
   it('shows a safe retryable provider error', async () => {
     await open(); respond('failure');

@@ -25,15 +25,15 @@ export const authApi = {
     return apiClient<{ accessToken: string; user?: User }>(refreshPath(scope), { method: 'POST' });
   },
   reauthenticateDeletionWithPassword: async (password: string): Promise<{ message: string }> => {
-    return apiClient('/api/account/deletion/reauth/password', { method: 'POST', data: { password } });
+    return apiClient('/api/account/deletion/reauth/password', { method: 'POST', data: { password }, sameOrigin: import.meta.env.PROD });
   },
 
   prepareGoogleDeletionReauth: async (channel: string): Promise<{ authorizationUrl: string }> => {
-    return apiClient('/api/auth/google/deletion-reauth/start', { method: 'POST', data: { channel } });
+    return apiClient('/api/auth/google/deletion-reauth/start', { method: 'POST', data: { channel }, sameOrigin: import.meta.env.PROD });
   },
 
   deleteAccount: async (): Promise<{ message: string }> => {
-    return apiClient('/api/account', { method: 'DELETE', data: { confirmation: 'DELETE' } });
+    return apiClient('/api/account', { method: 'DELETE', data: { confirmation: 'DELETE' }, sameOrigin: import.meta.env.PROD });
   },
 
   finishGoogle: async (): Promise<{ user: User }> => {
@@ -43,13 +43,14 @@ export const authApi = {
   },
 
   linkGoogle: async (password: string): Promise<void> => {
-    const response = await apiClient<{ accessToken: string }>('/api/auth/google/link', { method: 'POST', data: { password } });
+    const response = await apiClient<{ accessToken: string }>('/api/auth/google/link', { method: 'POST', data: { password }, sameOrigin: import.meta.env.PROD });
     setAccessToken(response.accessToken);
   },
   login: async (credentials: LoginCredentials): Promise<LoginResult> => {
     const response = await apiClient<LoginResult>('/api/auth/login', {
       method: 'POST',
       data: credentials,
+      sameOrigin: import.meta.env.PROD,
     });
     // An administrator's password proof returns a restricted MFA challenge and no token: nothing is stored until the second factor passes.
     if (isAdminMfaRequired(response)) return response;
@@ -71,6 +72,7 @@ export const authApi = {
     const response = await apiClient<VerificationResponse>('/api/auth/verify-email', {
       method: 'POST',
       data,
+      sameOrigin: import.meta.env.PROD,
     });
     if (response.accessToken) {
       setAccessToken(response.accessToken);
@@ -94,7 +96,7 @@ export const authApi = {
 
   /** Revokes only this scope's session family and clears only its cookie; the other portal's session is untouched. */
   logout: async (scope: AuthScope = 'customer'): Promise<void> => {
-    try { await apiClient(`/api/auth/${scope}/logout`, { method: 'POST' }); }
+    try { await apiClient(`/api/auth/${scope}/logout`, { method: 'POST', sameOrigin: import.meta.env.PROD && scope === 'customer' }); }
     finally { setAccessToken(null, scope); }
   },
 

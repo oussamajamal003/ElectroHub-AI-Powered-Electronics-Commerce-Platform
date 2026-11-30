@@ -3,7 +3,7 @@ import { apiClient, ApiError, setAccessToken } from './api';
 import { cachePolicy, createQueryClient, queryKeys, shouldRetry } from './query';
 import { emptySearch } from '@/features/search/searchState';
 
-afterEach(() => { vi.unstubAllGlobals(); setAccessToken(null); });
+afterEach(() => { vi.unstubAllGlobals(); vi.unstubAllEnvs(); setAccessToken(null); });
 
 function json(status: number, body: unknown, headers?: Record<string, string>) {
   return new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json', ...headers } });
@@ -23,6 +23,28 @@ describe('central API client', () => {
       { error: { code: 'RATE_LIMITED', message: 'Too many requests.' } }, { 'x-request-id': 'req-1' })));
     await expect(apiClient('/api/auth/login')).rejects.toMatchObject({ status: 429, code: 'RATE_LIMITED',
       message: 'Too many requests.', requestId: 'req-1' });
+  });
+  it('keeps explicitly cookie-scoped authentication requests on the frontend origin', async () => {
+    const fetchMock = vi.fn().mockResolvedValue(json(200, { ok: true }));
+    vi.stubGlobal('fetch', fetchMock);
+    await apiClient('/api/auth/google/link?flow=popup', { method: 'POST', data: { password: 'proof' }, sameOrigin: true });
+    expect(fetchMock).toHaveBeenCalledWith('/api/auth/google/link?flow=popup', expect.objectContaining({ method: 'POST', credentials: 'include' }));
+    expect(fetchMock.mock.calls[0]?.[1]).not.toHaveProperty('sameOrigin');
+  });
+  it('keeps production customer refreshes on the frontend origin by default', async () => {
+    vi.stubEnv('PROD', true);
+    const fetchMock = vi.fn().mockResolvedValue(json(200, { accessToken: 'replacement' }));
+    vi.stubGlobal('fetch', fetchMock);
+    await apiClient('/api/auth/customer/refresh', { method: 'POST' });
+    expect(fetchMock).toHaveBeenCalledWith('/api/auth/customer/refresh', expect.objectContaining({ method: 'POST' }));
+  });
+  it('keeps administrator refreshes on the configured Render API origin', async () => {
+    vi.stubEnv('PROD', true);
+    vi.stubEnv('VITE_API_BASE_URL', 'https://api.example.com');
+    const fetchMock = vi.fn().mockResolvedValue(json(200, { accessToken: 'admin-replacement' }));
+    vi.stubGlobal('fetch', fetchMock);
+    await apiClient('/api/auth/admin/refresh', { method: 'POST' });
+    expect(fetchMock).toHaveBeenCalledWith('https://api.example.com/api/auth/admin/refresh', expect.objectContaining({ method: 'POST' }));
   });
   it('sanitizes unexpected and non-JSON failures', async () => {
     vi.stubGlobal('fetch', vi.fn().mockResolvedValueOnce(json(500, { error: 'Prisma secret path' }))

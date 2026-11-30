@@ -23,7 +23,13 @@ export function retryAfterMs(value: string | null, now = Date.now()): number | u
  * role-specific endpoint and HttpOnly cookie. Nothing here guesses a scope from "whoever signed in last".
  */
 export type AuthScope = 'admin' | 'customer';
-interface FetchOptions extends RequestInit { data?: unknown; /** Overrides the scope derived from the endpoint (rarely needed). */ scope?: AuthScope }
+interface FetchOptions extends RequestInit {
+  data?: unknown;
+  /** Overrides the scope derived from the endpoint (rarely needed). */
+  scope?: AuthScope;
+  /** Keep cookie-scoped auth requests on the frontend origin when using the Vercel API proxy. */
+  sameOrigin?: boolean;
+}
 const sessions: Record<AuthScope, { token: string | null; refresh: Promise<string | null> | null }> = {
   admin: { token: null, refresh: null }, customer: { token: null, refresh: null } };
 
@@ -106,14 +112,14 @@ async function fetchRefreshUnlocked(url: string, baseInit: RequestInit): Promise
   // keepalive: a navigation must not cancel an in-flight refresh. The server rotates the token whether or not this document survives, and a
   // cancelled request loses the Set-Cookie carrying the successor, stranding the next document on a superseded cookie (409s, then a reuse 401).
   const init: RequestInit = { ...baseInit, keepalive: true };
-  let response = await fetch(resolveApiUrl(url), init);
+  let response = await fetch(url, init);
   for (const delay of ROTATION_RETRY_DELAYS_MS) {
     if (response.status !== 409) break;
     // Honor the server's Retry-After (seconds) as a floor, capped, so the client never retries sooner than the contract says.
     const advised = Number(response.headers.get('Retry-After')) * 1000;
     const wait = Math.min(Math.max(delay, Number.isFinite(advised) ? advised : 0), ROTATION_RETRY_AFTER_CAP_MS);
     await new Promise(resolve => setTimeout(resolve, wait));
-    response = await fetch(resolveApiUrl(url), init);
+    response = await fetch(url, init);
   }
   return response;
 }
@@ -151,7 +157,9 @@ async function refreshSession(scope: AuthScope): Promise<string | null> {
   if (!session.refresh) {
     session.refresh = (async () => {
       try {
-        const response = await fetchRefresh(scope, refreshPath(scope), { method: 'POST', credentials: 'include' });
+        const path = refreshPath(scope);
+        const url = scope === 'customer' && import.meta.env.PROD ? path : resolveApiUrl(path);
+        const response = await fetchRefresh(scope, url, { method: 'POST', credentials: 'include' });
         if (response.status === 401 || response.status === 403) {
           setAccessToken(null, scope);
           notifySessionExpired(scope);
@@ -186,7 +194,7 @@ export function isAbortError(error: unknown): boolean {
 /** Shared transport: bearer attachment, one bounded refresh on 401 and abort/connection error mapping (JSON and binary callers). */
 async function send(endpoint: string, options: FetchOptions, extra: RequestInit = {}): Promise<Response> {
   const url = endpoint.startsWith('/') ? endpoint : `/${endpoint}`;
-  const { data, scope: explicitScope, ...requestOptions } = options;
+  const { data, scope: explicitScope, sameOrigin: forceSameOrigin, ...requestOptions } = options;
   const scope = explicitScope ?? scopeForEndpoint(url);
   const headers = new Headers(options.headers);
   if (data !== undefined && !(data instanceof FormData)) headers.set('Content-Type', 'application/json');
@@ -199,7 +207,8 @@ async function send(endpoint: string, options: FetchOptions, extra: RequestInit 
   let response: Response;
   try {
     const path = url.split('?')[0];
-    const resolvedUrl = resolveApiUrl(url);
+    const sameOrigin = forceSameOrigin || (import.meta.env.PROD && path === refreshPath('customer'));
+    const resolvedUrl = sameOrigin ? url : resolveApiUrl(url);
     response = path === refreshPath('admin') || path === refreshPath('customer')
       ? await fetchRefresh(path === refreshPath('admin') ? 'admin' : 'customer', resolvedUrl, config) : await fetch(resolvedUrl, config);
     // Pre-auth administrator endpoints answer 401 for wrong or expired challenges: those are never a reason to refresh the session.

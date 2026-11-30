@@ -240,6 +240,22 @@ export const envSchema = z.object({
         }
       }
     }
+    if (data.WEBAUTHN_ORIGIN && (!isPublicProductionOrigin(data.WEBAUTHN_ORIGIN) || data.WEBAUTHN_ORIGIN !== data.FRONTEND_URL)) {
+      ctx.addIssue({ code: z.ZodIssueCode.custom, path: ['WEBAUTHN_ORIGIN'],
+        message: 'WEBAUTHN_ORIGIN must be the exact canonical FRONTEND_URL origin in production' });
+    }
+    if (data.WEBAUTHN_RP_ID) {
+      const rpOrigin = `https://${data.WEBAUTHN_RP_ID}`;
+      let rpHost: string | undefined;
+      let frontendHost = '';
+      try { rpHost = new URL(rpOrigin).hostname; } catch { rpHost = undefined; }
+      try { frontendHost = data.FRONTEND_URL ? new URL(data.FRONTEND_URL).hostname : ''; } catch { frontendHost = ''; }
+      if (!isPublicProductionOrigin(rpOrigin) || rpHost !== data.WEBAUTHN_RP_ID ||
+        !(frontendHost === data.WEBAUTHN_RP_ID || frontendHost.endsWith(`.${data.WEBAUTHN_RP_ID}`))) {
+        ctx.addIssue({ code: z.ZodIssueCode.custom, path: ['WEBAUTHN_RP_ID'],
+          message: 'WEBAUTHN_RP_ID must be a canonical public domain suffix of FRONTEND_URL in production' });
+      }
+    }
     if (data.STRIPE_SECRET_KEY && !/^(?:sk|rk)_test_[A-Za-z0-9]+$/.test(data.STRIPE_SECRET_KEY)) {
       ctx.addIssue({ code: z.ZodIssueCode.custom, path: ['STRIPE_SECRET_KEY'],
         message: 'Production Stripe credentials must be Stripe Test Mode keys' });

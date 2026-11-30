@@ -77,6 +77,10 @@ describe('Task 04.7 /delivery gateway (real Socket.IO server and client)', () =>
     await connected(trusted);
   });
 
+  it('rejects polling handshakes with an untrusted browser Origin', async () => {
+    expect((await refused(client(token(customerA), { origin: 'https://attacker.example', transports: ['polling'] }))).code).toBeUndefined();
+  });
+
   it('accepts same-origin Engine.IO polling as the fallback transport', async () => {
     const socket = client(token(customerA), { transports: ['polling'] });
     await connected(socket);
