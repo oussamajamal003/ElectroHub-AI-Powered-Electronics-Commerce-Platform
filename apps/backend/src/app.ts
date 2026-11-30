@@ -11,6 +11,7 @@ import { errorHandler } from './middleware/errorHandler.js';
 import { requestId } from './middleware/requestId.js';
 import { notFoundHandler } from './middleware/notFoundHandler.js';
 import routes from './routes/index.js';
+import healthRoutes from './routes/health.routes.js';
 import { env } from './config/env.js';
 import stripeWebhookRoutes from './routes/stripe-webhook.routes.js';
 
@@ -78,6 +79,8 @@ if (env.NODE_ENV === 'test') {
   });
 }
 
+// Root-level health probes (e.g. Render healthCheckPath: /health/ready) before /api and notFoundHandler.
+app.use(healthRoutes);
 app.use('/api', routes);
 
 // Swagger UI

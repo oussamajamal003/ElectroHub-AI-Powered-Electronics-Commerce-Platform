@@ -17,7 +17,8 @@ const globalForPrisma = globalThis as unknown as {
 };
 
 import { ObservablePrismaPg } from './database-adapter.js';
-import { readFileSync } from 'node:fs';
+import { existsSync, readFileSync } from 'node:fs';
+import path from 'node:path';
 
 import { env } from '../config/env.js';
 import { paymentDiagnostics } from './payment-diagnostics.js';
@@ -33,7 +34,9 @@ function createClient() {
   logSafely('info', 'Database target configuration validated', { event: 'environment.target.configured',
     category: targets.runtime.category, transport: targets.runtime.transport, runtimeSource: env.DB_RUNTIME_URL_SOURCE ??
       (env.NODE_ENV === 'production' ? 'direct' : 'database'), identityVerified: false });
-  const ca = env.DB_SSL_CA_CERT_PATH ? readFileSync(env.DB_SSL_CA_CERT_PATH, 'utf8') : undefined;
+  const defaultCaPath = path.resolve(__dirname, '../../prisma/supabase-ca.pem');
+  const caPath = env.DB_SSL_CA_CERT_PATH || (targets.runtime.category !== 'disposable' && existsSync(defaultCaPath) ? defaultCaPath : undefined);
+  const ca = caPath ? readFileSync(caPath, 'utf8') : undefined;
   const paymentSqlDiagnostics = process.env.ELECTROHUB_SQL_DIAGNOSTICS === '1';
   for (const parameter of ['sslmode', 'sslrootcert', 'sslcert', 'sslkey', 'pgbouncer']) {
     runtimeUrl.searchParams.delete(parameter);
