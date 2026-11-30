@@ -34,7 +34,6 @@ describe('prisma.ts production PostgreSQL TLS configuration', () => {
     capturedConfigs.length = 0;
     vi.resetModules();
     process.env = {
-      ...originalEnv,
       NODE_ENV: 'production',
       ELECTROHUB_ENV_FILES: 'none',
       DATABASE_URL: PROD_POOLER_URL,
@@ -45,10 +44,6 @@ describe('prisma.ts production PostgreSQL TLS configuration', () => {
       BREVO_API_KEY: 'xkeysib-' + 'a'.repeat(60),
       BREVO_SENDER_EMAIL: 'noreply@electrohub.example.com',
     };
-    delete process.env.DB_SSL_CA_CERT_PATH;
-    delete process.env.GOOGLE_CLIENT_ID;
-    delete process.env.GOOGLE_CLIENT_SECRET;
-    delete process.env.GOOGLE_REDIRECT_URI;
   });
 
   afterEach(() => {
