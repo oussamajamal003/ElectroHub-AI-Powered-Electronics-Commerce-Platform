@@ -231,7 +231,7 @@ export const callbackGoogle = async (req: Request, res: Response) => {
     const data = readGoogleTransaction(req.cookies?.[cookieName]);
     channel = data.channel;
     diagnostics = data.diagnostics === true;
-    let correlationId = channel ?? req.id;
+    const correlationId = channel ?? req.id;
     logGoogleOAuthStage(req, diagnostics, stage, 'succeeded', correlationId);
     res.clearCookie(cookieName, clearOptions);
     stage = 'state_validation';
