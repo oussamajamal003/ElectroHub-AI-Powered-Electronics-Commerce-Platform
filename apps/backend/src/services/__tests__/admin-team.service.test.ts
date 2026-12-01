@@ -28,8 +28,11 @@ const state = vi.hoisted(() => {
   };
   const db: Record<string, unknown> = {
     adminInvitation: invitation,
-    adminAccountSecurity: { findUnique: vi.fn(async () => ({ isOwner: false })), create: vi.fn(async () => undefined) },
-    role: { findUnique: vi.fn(async () => ({ id: 'admin-role' })) },
+    adminAccountSecurity: { findUnique: vi.fn(async () => ({ isOwner: false })), count: vi.fn(async () => 0), create: vi.fn(async () => undefined) },
+    role: {
+      findUnique: vi.fn(async () => ({ id: 'admin-role' })),
+      upsert: vi.fn(async () => ({ id: 'admin-role' })),
+    },
     user: {
       findUnique: vi.fn(async () => ({ firstName: 'Owner', lastName: 'Admin' })),
       findFirst: vi.fn(async (): Promise<unknown> => null),
@@ -222,20 +225,21 @@ describe('AdminTeamService.createBootstrapInvitation', () => {
     state.invitation.findFirst.mockReset().mockResolvedValue(null);
     (state.db.user as { findFirst: ReturnType<typeof vi.fn>; count: ReturnType<typeof vi.fn> }).findFirst.mockReset().mockResolvedValue(null);
     (state.db.user as { count: ReturnType<typeof vi.fn> }).count.mockReset().mockResolvedValue(0);
+    (state.db.adminAccountSecurity as { count: ReturnType<typeof vi.fn> }).count.mockReset().mockResolvedValue(0);
     email.sendAdminInvitationEmail.mockResolvedValue(true);
   });
 
   it('creates a one-hour hashed-token bootstrap invitation with an operator-approval audit', async () => {
     const result = await new AdminTeamService().createBootstrapInvitation({
-      email: ' First.Owner@Example.com ', authorizationReference: 'approval-1234',
+      email: ' ousamajamal003@gmail.com ', authorizationReference: 'approval-1234',
     });
 
-    expect(result).toMatchObject({ email: 'first.owner@example.com', status: AdminInvitationStatus.PENDING, deliveryStatus: AdminInvitationDelivery.SENT });
+    expect(result).toMatchObject({ email: 'ousamajamal003@gmail.com', status: AdminInvitationStatus.PENDING, deliveryStatus: AdminInvitationDelivery.SENT });
     expect(state.invitation.create).toHaveBeenCalledWith({ data: expect.objectContaining({
-      email: 'first.owner@example.com', isBootstrap: true, invitedById: null, grantManageAdmins: true,
+      email: 'ousamajamal003@gmail.com', isBootstrap: true, invitedById: null, grantManageAdmins: true,
       tokenHash: expect.stringMatching(/^[a-f0-9]{64}$/),
     }) });
-    expect(email.sendAdminInvitationEmail).toHaveBeenCalledWith(expect.objectContaining({ to: 'first.owner@example.com', inviterName: null }));
+    expect(email.sendAdminInvitationEmail).toHaveBeenCalledWith(expect.objectContaining({ to: 'ousamajamal003@gmail.com', inviterName: null }));
     expect(audit.recordAdminAudit).toHaveBeenCalledWith(expect.objectContaining({ actorId: null,
       action: 'ADMIN_BOOTSTRAP_INVITATION_CREATED', details: { authorizationReference: 'approval-1234', expiresAt: expect.any(String) } }), state.db);
     expect(JSON.stringify(result)).not.toMatch(/[a-f0-9]{64}/);
@@ -244,6 +248,22 @@ describe('AdminTeamService.createBootstrapInvitation', () => {
   it('refuses bootstrap when any administrator already exists and does not send an invitation', async () => {
     (state.db.user as { count: ReturnType<typeof vi.fn> }).count.mockResolvedValue(1);
     await expect(new AdminTeamService().createBootstrapInvitation({ email: 'first@example.com', authorizationReference: 'approval-1234' }))
+      .rejects.toMatchObject({ statusCode: 409, code: 'BOOTSTRAP_UNAVAILABLE' });
+    expect(state.invitation.create).not.toHaveBeenCalled();
+    expect(email.sendAdminInvitationEmail).not.toHaveBeenCalled();
+  });
+
+  it('refuses to overwrite the requested existing account', async () => {
+    (state.db.user as { findFirst: ReturnType<typeof vi.fn> }).findFirst.mockResolvedValueOnce({ role: { name: 'CUSTOMER' } });
+    await expect(new AdminTeamService().createBootstrapInvitation({ email: 'ousamajamal003@gmail.com', authorizationReference: 'approval-1234' }))
+      .rejects.toMatchObject({ statusCode: 409, code: 'ACCOUNT_EXISTS' });
+    expect(state.invitation.create).not.toHaveBeenCalled();
+    expect(email.sendAdminInvitationEmail).not.toHaveBeenCalled();
+  });
+
+  it('refuses bootstrap when an Owner capability exists even if there is no ADMIN role row', async () => {
+    (state.db.adminAccountSecurity as { count: ReturnType<typeof vi.fn> }).count.mockResolvedValue(1);
+    await expect(new AdminTeamService().createBootstrapInvitation({ email: 'ousamajamal003@gmail.com', authorizationReference: 'approval-1234' }))
       .rejects.toMatchObject({ statusCode: 409, code: 'BOOTSTRAP_UNAVAILABLE' });
     expect(state.invitation.create).not.toHaveBeenCalled();
     expect(email.sendAdminInvitationEmail).not.toHaveBeenCalled();
@@ -283,6 +303,7 @@ describe('AdminTeamService.acceptInvitation bootstrap owner assignment', () => {
       expiresAt: new Date(Date.now() + 60_000), grantManageAdmins: true, invitedById: null, isBootstrap: true });
     (state.db.user as { findFirst: ReturnType<typeof vi.fn>; count: ReturnType<typeof vi.fn> }).findFirst.mockReset().mockResolvedValue(null);
     (state.db.user as { count: ReturnType<typeof vi.fn> }).count.mockReset().mockResolvedValue(0);
+    (state.db.adminAccountSecurity as { count: ReturnType<typeof vi.fn> }).count.mockReset().mockResolvedValue(0);
   });
 
   it('assigns initial owner/admin-management capabilities and starts mandatory MFA setup', async () => {
@@ -294,6 +315,32 @@ describe('AdminTeamService.acceptInvitation bootstrap owner assignment', () => {
     }) });
     expect(audit.recordAdminAudit).toHaveBeenCalledWith(expect.objectContaining({ action: 'ADMIN_INVITATION_ACCEPTED',
       details: { invitedById: null, bootstrap: true } }), state.db);
+    expect((state.db.user as { create: ReturnType<typeof vi.fn> }).create).toHaveBeenCalledWith(expect.objectContaining({
+      data: expect.objectContaining({ email: 'first@example.com', roleId: 'admin-role', isActive: true, emailVerifiedAt: expect.any(Date) }),
+    }));
+    expect((await import('../admin-mfa.service.js')).adminMfaService.startLogin).toHaveBeenCalled();
+  });
+
+  it('refuses acceptance if an Owner capability appeared after bootstrap invitation issuance', async () => {
+    (state.db.adminAccountSecurity as { count: ReturnType<typeof vi.fn> }).count.mockResolvedValue(1);
+
+    await expect(new AdminTeamService().acceptInvitation({ token: 'valid-bootstrap-token-value', firstName: 'First', lastName: 'Owner', password: 'Strong-password-123!' }))
+      .rejects.toMatchObject({ statusCode: 410, code: 'INVITATION_UNAVAILABLE' });
+    expect((state.db.user as { create: ReturnType<typeof vi.fn> }).create).not.toHaveBeenCalled();
+  });
+
+  it('creates only the missing ADMIN lookup role when the approved bootstrap invitation is accepted', async () => {
+    await new AdminTeamService().acceptInvitation({ token: 'valid-bootstrap-token-value', firstName: 'First', lastName: 'Owner', password: 'Strong-password-123!' });
+
+    expect(state.db.role).toHaveProperty('upsert');
+    expect((state.db.role as { upsert: ReturnType<typeof vi.fn> }).upsert).toHaveBeenCalledWith({
+      where: { name: 'ADMIN' }, update: {},
+      create: { name: 'ADMIN', description: 'Administrator with full platform access' }, select: { id: true },
+    });
+    expect(state.db.user).toHaveProperty('create');
+    expect((state.db.user as { create: ReturnType<typeof vi.fn> }).create).toHaveBeenCalledWith(expect.objectContaining({
+      data: expect.objectContaining({ roleId: 'admin-role' }),
+    }));
   });
 });
 

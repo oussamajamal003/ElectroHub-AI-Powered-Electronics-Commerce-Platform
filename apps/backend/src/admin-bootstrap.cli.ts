@@ -1,26 +1,6 @@
 import { createInterface } from 'node:readline/promises';
 import { stdin, stdout } from 'node:process';
-
-const EXPECTED_PROD_PROJECT_REF = 'yepfgjehdstlxbpespun';
-
-function projectRefFromDatabaseUrl(value: string | undefined): string | null {
-  if (!value) return null;
-  try {
-    const url = new URL(value);
-    const direct = /^db\.([a-z0-9-]{8,64})\.supabase\.co$/i.exec(url.hostname)?.[1];
-    if (direct) return direct.toLowerCase();
-    const projectHost = /^([a-z0-9-]{8,64})\.supabase\.co$/i.exec(url.hostname)?.[1];
-    if (projectHost) return projectHost.toLowerCase();
-    if (url.hostname.endsWith('.pooler.supabase.com')) {
-      const username = decodeURIComponent(url.username);
-      const ref = /(?:^|\.)([a-z0-9-]{8,64})$/i.exec(username)?.[1];
-      return ref?.toLowerCase() ?? null;
-    }
-  } catch {
-    return null;
-  }
-  return null;
-}
+import { EXPECTED_PROD_PROJECT_REF, isExpectedBootstrapOwnerEmail, isExpectedProductionBootstrapTarget } from './utils/admin-bootstrap-target.js';
 
 async function main(): Promise<void> {
   if (process.env.NODE_ENV !== 'production') throw new Error('This operator command only runs with NODE_ENV=production.');
@@ -29,9 +9,7 @@ async function main(): Promise<void> {
   // Production secrets are supplied by the operator environment; never inherit a checkout-local env file.
   process.env.ELECTROHUB_ENV_FILES = 'none';
 
-  const targetRefs = [projectRefFromDatabaseUrl(process.env.DATABASE_URL), projectRefFromDatabaseUrl(process.env.DIRECT_URL)];
-  if (targetRefs.some(ref => ref !== EXPECTED_PROD_PROJECT_REF) || process.env.SUPABASE_PROJECT_REF !== EXPECTED_PROD_PROJECT_REF ||
-      process.env.SUPABASE_URL !== `https://${EXPECTED_PROD_PROJECT_REF}.supabase.co`) {
+  if (!isExpectedProductionBootstrapTarget(process.env)) {
     throw new Error('Configured database and Storage identifiers do not match the pinned PROD project.');
   }
 
@@ -40,6 +18,7 @@ async function main(): Promise<void> {
   let authorizationReference: string;
   try {
     email = (await prompts.question('Initial administrator email: ')).trim().toLowerCase();
+    if (!isExpectedBootstrapOwnerEmail(email)) throw new Error('The approved bootstrap recipient does not match this one-time operation.');
     authorizationReference = (await prompts.question('Operator approval reference: ')).trim();
     if (authorizationReference.length < 4 || authorizationReference.length > 200 || /[\r\n\0]/.test(authorizationReference)) {
       throw new Error('A valid operator approval reference is required.');

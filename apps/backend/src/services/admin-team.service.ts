@@ -178,6 +178,9 @@ export class AdminTeamService {
       if (await tx.user.count({ where: { role: { name: 'ADMIN' } } }) > 0) {
         throw new AppError('Initial administrator bootstrap is unavailable because an administrator already exists.', 409, 'BOOTSTRAP_UNAVAILABLE');
       }
+      if (await tx.adminAccountSecurity.count({ where: { isOwner: true } }) > 0) {
+        throw new AppError('Initial administrator bootstrap is unavailable because an Owner already exists.', 409, 'BOOTSTRAP_UNAVAILABLE');
+      }
       const acceptedBootstrap = await tx.adminInvitation.findFirst({ where: { isBootstrap: true, status: AdminInvitationStatus.ACCEPTED }, select: { id: true } });
       if (acceptedBootstrap) {
         throw new AppError('Initial administrator bootstrap has already been completed.', 409, 'BOOTSTRAP_ALREADY_USED');
@@ -282,19 +285,25 @@ export class AdminTeamService {
       if (invitation.isBootstrap) {
         await tx.$queryRaw`SELECT pg_advisory_xact_lock(${ADMIN_BOOTSTRAP_LOCK_KEY})`;
         const existingAdmin = await tx.user.count({ where: { role: { name: 'ADMIN' } } });
+        const existingOwner = await tx.adminAccountSecurity.count({ where: { isOwner: true } });
         const earlierBootstrap = await tx.adminInvitation.findFirst({ where: { isBootstrap: true, status: AdminInvitationStatus.ACCEPTED,
           id: { not: invitation.id } }, select: { id: true } });
-        if (existingAdmin > 0 || earlierBootstrap) throw unavailable();
+        if (existingAdmin > 0 || existingOwner > 0 || earlierBootstrap) throw unavailable();
       }
       if (await tx.user.findFirst({ where: { OR: [{ email: invitation.email }, { pendingEmail: invitation.email }] }, select: { id: true } })) {
         throw new AppError('An account already exists for this email address. Ask an owner for help.', 409, 'ACCOUNT_EXISTS');
       }
-      const role = await tx.role.findUnique({ where: { name: 'ADMIN' }, select: { id: true } });
+      // A clean production database may have the enum/schema but no ADMIN lookup row because the development seed is refused there.
+      // Only the already-authorized one-time bootstrap acceptance creates this fixed role; regular invitations still require it.
+      const role = invitation.isBootstrap
+        ? await tx.role.upsert({ where: { name: 'ADMIN' }, update: {},
+            create: { name: 'ADMIN', description: 'Administrator with full platform access' }, select: { id: true } })
+        : await tx.role.findUnique({ where: { name: 'ADMIN' }, select: { id: true } });
       if (!role) throw new AppError('Administrator onboarding is unavailable.', 503, 'ONBOARDING_UNAVAILABLE');
       const now = new Date();
       // Possession of the emailed single-use token proves ownership of the invitation address (plan decision 9).
       const created = await tx.user.create({ data: { email: invitation.email, passwordHash, firstName: input.firstName.trim(), lastName: input.lastName.trim(),
-        roleId: role.id, emailVerifiedAt: now }, include: { role: true } });
+        roleId: role.id, isActive: true, emailVerifiedAt: now }, include: { role: true } });
       await tx.adminAccountSecurity.create({ data: { userId: created.id, isOwner: invitation.isBootstrap,
         canManageAdmins: invitation.isBootstrap || invitation.grantManageAdmins,
         enrollmentAllowedUntil: new Date(now.getTime() + INVITE_ENROLLMENT_WINDOW_MS) } });
