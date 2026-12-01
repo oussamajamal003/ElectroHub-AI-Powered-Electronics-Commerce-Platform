@@ -599,12 +599,19 @@ export class OtpService {
       await transaction.securityEvent.create({
         data: { userId: user.id, type: SecurityEventType.EMAIL_VERIFIED },
       });
-      await enqueueCustomerWelcome(transaction, user.id, now);
       return user.id;
     }, { timeout: 15000 });
 
     if (!createdUserId) {
       return { outcome: 'OTP_INVALID' };
+    }
+    try {
+      await enqueueCustomerWelcome(prisma, createdUserId, now);
+    } catch (error) {
+      logger.warn('Optional customer welcome email enqueue failed', {
+        userId: createdUserId,
+        error: error instanceof Error ? error.message : String(error),
+      });
     }
     return { outcome: 'VERIFIED', userId: createdUserId };
   }
