@@ -49,7 +49,7 @@ export class GoogleService {
     this.stage(correlationId, 'existing_email_lookup', 'no_account_found');
     try {
       this.stage(correlationId, 'customer_account_creation', 'started');
-      const user = await this.repository.createCustomer(identity);
+      const user = await this.repository.createCustomer(identity, correlationId);
       this.stage(correlationId, 'customer_account_creation', 'succeeded');
       return this.session(user.id, correlationId);
     } catch (error) {
