@@ -44,6 +44,24 @@ vi.mock('../../lib/prisma.js', () => ({
       findFirst: vi.fn(),
       update: vi.fn(),
     },
+    pendingRegistration: {
+      upsert: vi.fn().mockResolvedValue({
+        id: 'pending-1',
+        email: 'test@example.com',
+        passwordHash: 'hashedpassword',
+        firstName: 'John',
+        lastName: 'Doe',
+        otpHash: 'otphash',
+        expiresAt: new Date(Date.now() + 600000),
+        attempts: 0,
+        maxAttempts: 5,
+        lastSentAt: new Date(),
+        resendCount: 0,
+      }),
+      findUnique: vi.fn(),
+      update: vi.fn(),
+      deleteMany: vi.fn(),
+    },
     emailDelivery: {
       create: vi.fn().mockResolvedValue({ id: 'delivery-1', status: 'PENDING' }),
       update: vi.fn().mockResolvedValue({ id: 'delivery-1', status: 'FAILED' }),
@@ -103,7 +121,8 @@ describe('AuthService', () => {
       expect(result.requiresVerification).toBe(true);
       expect(result.email).toBe('test@example.com');
       expect(result.message).toMatch(/verify/i);
-      expect(prisma.user.create).toHaveBeenCalledTimes(1);
+      expect(prisma.user.create).not.toHaveBeenCalled();
+      expect(prisma.pendingRegistration.upsert).toHaveBeenCalledTimes(1);
     });
 
     it('should throw if email already registered', async () => {
@@ -258,11 +277,8 @@ describe('AuthService', () => {
 
       await authService.registerCustomer('hacker@example.com', 'password123', 'Hacker', 'User');
 
-      expect(prisma.user.create).toHaveBeenCalledWith({
-        data: expect.objectContaining({
-          roleId: 'role-cust',
-        }),
-      });
+      expect(prisma.user.create).not.toHaveBeenCalled();
+      expect(prisma.pendingRegistration.upsert).toHaveBeenCalledTimes(1);
     });
   });
 
