@@ -85,6 +85,8 @@ describe('Google local callback configuration', () => {
 
   it('completes a valid callback through the registered route and issues the customer refresh cookie', async () => {
     configure();
+    const correlationId = 'cdf18750-8cbd-4f96-bf6d-87c6a7267ae4';
+    const diagnosticLog = vi.spyOn(logger, 'info');
     vi.spyOn(googleProvider, 'verifyCode').mockResolvedValue({
       sub: 'google-subject', email: 'customer@example.com', firstName: 'Google', lastName: 'Customer',
     });
@@ -93,7 +95,7 @@ describe('Google local callback configuration', () => {
     } as never);
 
     const agent = request.agent(app);
-    const start = await agent.get('/api/auth/google/start').expect(302);
+    const start = await agent.get(`/api/auth/google/start?channel=${correlationId}&diagnostics=1`).expect(302);
     const callback = await agent.get('/api/auth/google/callback')
       .query({ state: new URL(start.headers.location).searchParams.get('state'), code: 'test-code' })
       .expect(303);
@@ -102,5 +104,15 @@ describe('Google local callback configuration', () => {
 
     const completion = await agent.get('/api/auth/google/complete').expect(200);
     expect(completion.text).toContain('"status":"success"');
+    expect(completion.text).toContain(`"correlationId":"${correlationId}"`);
+    expect(completion.text).toContain("stage:'completion_page_loaded'");
+    expect(completion.text).not.toContain('test-code');
+    const stages = diagnosticLog.mock.calls.map(([, fields]) => fields).filter(fields => fields?.stage);
+    expect(stages.map(fields => fields?.stage)).toEqual(expect.arrayContaining([
+      'transaction_cookie_issued', 'state_validation', 'provider_code_exchange_and_identity_validation',
+      'account_lookup_and_session_creation', 'refresh_cookie_issuance', 'completion_cookie_validation',
+    ]));
+    expect(stages.every(fields => fields?.correlationId === correlationId)).toBe(true);
+    expect(callback.headers['x-request-id']).toMatch(/^[a-f0-9-]{36}$/i);
   });
 });

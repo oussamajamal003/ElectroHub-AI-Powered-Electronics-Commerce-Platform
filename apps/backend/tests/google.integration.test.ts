@@ -52,8 +52,18 @@ describe('Google OAuth ownership and sessions', () => {
   }, 60000);
 
   it('existing identity logs into the same user and null password fails normally', async () => {
-    const result = await service.signIn(identity);
-    expect('user' in result && result.user.email).toBe(email);
+    const correlationId = crypto.randomUUID();
+    const stageLog = vi.spyOn(logger, 'info');
+    const result = await service.signIn(identity, correlationId);
+    if (!('user' in result)) throw new Error('Expected the linked identity to establish a session.');
+    expect(result.user.email).toBe(email);
+    const diagnostics = stageLog.mock.calls.map(([, fields]) => fields).filter(fields => fields?.correlationId === correlationId);
+    expect(diagnostics.map(fields => fields?.stage)).toEqual(expect.arrayContaining([
+      'linked_identity_lookup', 'customer_session_persistence', 'login_audit_persistence',
+    ]));
+    expect(JSON.stringify(diagnostics)).not.toContain(identity.email);
+    expect(JSON.stringify(diagnostics)).not.toContain(identity.sub);
+    expect(JSON.stringify(diagnostics)).not.toContain(result.refreshToken);
     await expect(new AuthService().login(email, password)).rejects.toThrow('Invalid credentials');
   }, 30000);
 

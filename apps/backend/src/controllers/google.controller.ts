@@ -16,6 +16,7 @@ const cookieOptions = { ...clearOptions, maxAge: 5 * 60 * 1000 };
 const transactionSchema = z.object({
   state: z.string().min(32), verifier: z.string().min(32), nonce: z.string().min(32), expiresAt: z.number(),
   channel: z.string().uuid().optional(),
+  diagnostics: z.literal(true).optional(),
   intent: z.literal('ACCOUNT_DELETION').optional(),
   userId: z.string().uuid().optional(),
   identity: z.object({ sub: z.string().min(1), email: z.string().email(), firstName: z.string(), lastName: z.string() }).optional(),
@@ -24,6 +25,33 @@ const transactionSchema = z.object({
     context.addIssue({ code: z.ZodIssueCode.custom, message: 'Invalid OAuth intent' });
   }
 });
+
+const SAFE_DIAGNOSTIC_CODE = /^[A-Z0-9_]{1,80}$/;
+const GOOGLE_OAUTH_DIAGNOSTIC_STAGES = [
+  'authorization_start', 'transaction_cookie_validation', 'state_validation', 'provider_error_handling',
+  'authorization_code_validation', 'provider_code_exchange_and_identity_validation',
+  'account_deletion_identity_validation', 'account_lookup_and_session_creation',
+  'refresh_cookie_issuance', 'completion_cookie_validation',
+] as const;
+type GoogleOAuthDiagnosticStage = typeof GOOGLE_OAUTH_DIAGNOSTIC_STAGES[number];
+const GOOGLE_PROVIDER_ERRORS = new Set(['access_denied', 'interaction_required', 'login_required', 'account_selection_required', 'consent_required', 'invalid_request', 'temporarily_unavailable', 'server_error']);
+
+function diagnosticCode(error: unknown): string {
+  const value = typeof error === 'object' && error !== null && 'code' in error ? error.code : undefined;
+  return typeof value === 'string' && SAFE_DIAGNOSTIC_CODE.test(value) ? value : 'UNCLASSIFIED';
+}
+
+function logGoogleOAuthStage(req: Request, enabled: boolean, stage: string, outcome: string, correlationId = req.id, errorCode?: string) {
+  if (!enabled) return;
+  logger.info('GOOGLE_OAUTH_STAGE', {
+    operation: `auth.google.${stage}`,
+    requestId: req.id,
+    correlationId,
+    stage,
+    outcome,
+    ...(errorCode ? { errorCode: SAFE_DIAGNOSTIC_CODE.test(errorCode) ? errorCode : 'UNCLASSIFIED' } : {}),
+  });
+}
 
 function configuration() {
   if (!env.GOOGLE_CLIENT_ID || !env.GOOGLE_CLIENT_SECRET || !env.GOOGLE_REDIRECT_URI || !env.FRONTEND_URL || !env.JWT_SECRET || env.JWT_SECRET.length < 16) {
@@ -60,11 +88,22 @@ export function readGoogleTransaction(value: unknown) {
   }
 }
 
-function completeGoogleResponse(res: Response, status: string, channel?: string) {
+function completeGoogleResponse(
+  res: Response,
+  status: string,
+  channel?: string,
+  requestId?: string,
+  diagnostics = false,
+  failure?: { stage: GoogleOAuthDiagnosticStage; errorCode: string },
+) {
   if (env.NODE_ENV === 'development' || env.NODE_ENV === 'production') {
     const secret = env.JWT_SECRET;
     if (secret) {
-      const payload = Buffer.from(JSON.stringify({ status, channel, expiresAt: Date.now() + cookieOptions.maxAge })).toString('base64url');
+      const payload = Buffer.from(JSON.stringify({
+        status, channel, requestId, diagnostics: diagnostics || undefined,
+        ...(diagnostics && failure ? { backendStage: failure.stage, errorCode: failure.errorCode } : {}),
+        expiresAt: Date.now() + cookieOptions.maxAge,
+      })).toString('base64url');
       const signature = crypto.createHmac('sha256', secret).update(payload).digest('base64url');
       res.cookie(`${cookieName}_completion`, `${payload}.${signature}`, cookieOptions);
     }
@@ -74,17 +113,34 @@ function completeGoogleResponse(res: Response, status: string, channel?: string)
     res.redirect(303, `${frontendOrigin}/api/auth/google/complete`);
     return;
   }
-  popup(res, status, channel);
+  popup(res, status, channel, requestId, diagnostics);
 }
 
-function popup(res: Response, status: string, channel?: string) {
+function popup(
+  res: Response,
+  status: string,
+  channel?: string,
+  requestId?: string,
+  diagnostics = false,
+  failure?: { stage: GoogleOAuthDiagnosticStage; errorCode: string },
+) {
   const origin = new URL(env.FRONTEND_URL || 'http://localhost:3000').origin;
   const nonce = crypto.randomBytes(24).toString('base64url');
   res.setHeader('Cache-Control', 'no-store');
   res.setHeader('Cross-Origin-Opener-Policy', 'unsafe-none');
   res.setHeader('Content-Security-Policy', `default-src 'none'; script-src 'nonce-${nonce}'; base-uri 'none'; frame-ancestors 'none'`);
-  const message = JSON.stringify({ type: 'electrohub-google', status }).replace(/</g, '\\u003c');
-  res.type('html').send(`<!doctype html><html><head><title>Google sign-in</title></head><body><p id="status">Completing Google sign-in...</p><script nonce="${nonce}">if(window.opener){window.opener.postMessage(${message},${JSON.stringify(origin)});window.close();}else if(${JSON.stringify(channel || '')}&&typeof BroadcastChannel!=='undefined'){const channel=new BroadcastChannel(${JSON.stringify(`electrohub-google-${channel || ''}`)});channel.postMessage(${message});setTimeout(()=>{channel.close();window.close();},100);}else{document.getElementById('status').textContent='You may close this window.';}</script></body></html>`);
+  const diagnosticFailure = diagnostics && failure ? { backendStage: failure.stage, errorCode: failure.errorCode } : undefined;
+  const message = JSON.stringify({ type: 'electrohub-google', status, ...(channel ? { correlationId: channel } : {}), ...(requestId ? { requestId } : {}), ...(diagnosticFailure ?? {}) }).replace(/</g, '\\u003c');
+  const diagnosticsLog = diagnostics
+    ? `console.info('[ElectroHub OAuth]',{correlationId:${JSON.stringify(channel || '')},requestId:${JSON.stringify(requestId || '')},stage:'completion_page_loaded',status:${JSON.stringify(status)}${diagnosticFailure ? `,backendStage:${JSON.stringify(diagnosticFailure.backendStage)},errorCode:${JSON.stringify(diagnosticFailure.errorCode)}` : ''}});`
+    : '';
+  const postMessageLog = diagnostics
+    ? `console.info('[ElectroHub OAuth]',{correlationId:${JSON.stringify(channel || '')},requestId:${JSON.stringify(requestId || '')},stage:'completion_message_sent',transport:'postMessage',status:${JSON.stringify(status)}});`
+    : '';
+  const broadcastChannelLog = diagnostics
+    ? `console.info('[ElectroHub OAuth]',{correlationId:${JSON.stringify(channel || '')},requestId:${JSON.stringify(requestId || '')},stage:'completion_message_sent',transport:'BroadcastChannel',status:${JSON.stringify(status)}});`
+    : '';
+  res.type('html').send(`<!doctype html><html><head><title>Google sign-in</title></head><body><p id="status">Completing Google sign-in...</p><script nonce="${nonce}">${diagnosticsLog}if(window.opener){${postMessageLog}window.opener.postMessage(${message},${JSON.stringify(origin)});window.close();}else if(${JSON.stringify(channel || '')}&&typeof BroadcastChannel!=='undefined'){const channel=new BroadcastChannel(${JSON.stringify(`electrohub-google-${channel || ''}`)});${broadcastChannelLog}channel.postMessage(${message});setTimeout(()=>{channel.close();window.close();},100);}else{${diagnostics ? `console.info('[ElectroHub OAuth]',{correlationId:${JSON.stringify(channel || '')},requestId:${JSON.stringify(requestId || '')},stage:'completion_transport_unavailable'});` : ''}document.getElementById('status').textContent='You may close this window.';}</script></body></html>`);
 }
 
 export const completeGoogle = (req: Request, res: Response) => {
@@ -96,12 +152,19 @@ export const completeGoogle = (req: Request, res: Response) => {
     const expected = crypto.createHmac('sha256', env.JWT_SECRET).update(payload).digest();
     const received = Buffer.from(signature, 'base64url');
     if (extra || received.length !== expected.length || !crypto.timingSafeEqual(received, expected)) throw new Error();
-    const completion = z.object({ status: z.enum(['success', 'failure', 'cancelled', 'linking_required']), channel: z.string().uuid().optional(), expiresAt: z.number() }).parse(JSON.parse(Buffer.from(payload, 'base64url').toString()));
+    const completion = z.object({
+      status: z.enum(['success', 'failure', 'cancelled', 'linking_required']),
+      channel: z.string().uuid().optional(), requestId: z.string().regex(/^[A-Za-z0-9_-]{1,100}$/).optional(),
+      diagnostics: z.literal(true).optional(), backendStage: z.enum(GOOGLE_OAUTH_DIAGNOSTIC_STAGES).optional(),
+      errorCode: z.string().regex(SAFE_DIAGNOSTIC_CODE).optional(), expiresAt: z.number(),
+    }).parse(JSON.parse(Buffer.from(payload, 'base64url').toString()));
     if (completion.expiresAt <= Date.now()) throw new Error();
-    popup(res, completion.status, completion.channel);
+    logGoogleOAuthStage(req, completion.diagnostics === true, 'completion_cookie_validation', 'succeeded', completion.channel ?? req.id);
+    popup(res, completion.status, completion.channel, completion.requestId ?? req.id, completion.diagnostics === true,
+      completion.backendStage && completion.errorCode ? { stage: completion.backendStage, errorCode: completion.errorCode } : undefined);
   } catch (error) {
-    logger.error('Google completion failed', { operation: 'auth.google.complete.failed', error });
-    popup(res, 'failure');
+    logger.error('Google completion failed', { operation: 'auth.google.complete.failed', stage: 'completion_cookie_validation', requestId: req.id, errorCode: diagnosticCode(error) });
+    popup(res, 'failure', undefined, req.id);
   }
 };
 
@@ -111,29 +174,37 @@ function createAuthorization(data: z.infer<typeof transactionSchema>) {
   return url.toString();
 }
 
-function createTransaction(channel?: string, userId?: string) {
+function createTransaction(channel?: string, userId?: string, diagnostics = false) {
   return {
     state: crypto.randomBytes(32).toString('base64url'),
     verifier: crypto.randomBytes(32).toString('base64url'),
     nonce: crypto.randomBytes(32).toString('base64url'),
     expiresAt: Date.now() + cookieOptions.maxAge,
     channel,
+    ...(diagnostics ? { diagnostics: true as const } : {}),
     ...(userId ? { intent: 'ACCOUNT_DELETION' as const, userId } : {}),
   };
 }
 
 export const startGoogle = (req: Request, res: Response) => {
+  let channel: string | undefined;
+  let diagnostics = false;
   try {
+    channel = z.string().uuid().optional().parse(req.query.channel);
+    diagnostics = z.literal('1').optional().parse(req.query.diagnostics) === '1';
     configuration();
-    const channel = z.string().uuid().optional().parse(req.query.channel);
-    const data = createTransaction(channel);
+    const data = createTransaction(channel, undefined, diagnostics);
     res.cookie(cookieName, seal(data), cookieOptions);
     res.setHeader('Cache-Control', 'no-store');
     res.setHeader('Cross-Origin-Opener-Policy', 'unsafe-none');
+    logGoogleOAuthStage(req, diagnostics, 'transaction_cookie_issued', 'succeeded', channel ?? req.id);
+    logGoogleOAuthStage(req, diagnostics, 'authorization_redirect', 'started', channel ?? req.id);
     res.redirect(createAuthorization(data));
   } catch (error) {
-    logger.error('Google authorization failed', { operation: 'auth.google.start.failed', error });
-    completeGoogleResponse(res, 'failure');
+    logGoogleOAuthStage(req, diagnostics, 'authorization_start', 'failed', channel ?? req.id, diagnosticCode(error));
+    const errorCode = diagnosticCode(error);
+    logger.error('Google authorization failed', { operation: 'auth.google.start.failed', stage: 'authorization_start', requestId: req.id, errorCode });
+    completeGoogleResponse(res, 'failure', channel, req.id, diagnostics, { stage: 'authorization_start', errorCode });
   }
 };
 
@@ -154,15 +225,34 @@ export const prepareGoogleDeletionReauth = (req: Request, res: Response, next: N
 
 export const callbackGoogle = async (req: Request, res: Response) => {
   let channel: string | undefined;
+  let diagnostics = false;
+  let stage: GoogleOAuthDiagnosticStage = 'transaction_cookie_validation';
   try {
     const data = readGoogleTransaction(req.cookies?.[cookieName]);
     channel = data.channel;
+    diagnostics = data.diagnostics === true;
+    let correlationId = channel ?? req.id;
+    logGoogleOAuthStage(req, diagnostics, stage, 'succeeded', correlationId);
     res.clearCookie(cookieName, clearOptions);
+    stage = 'state_validation';
     if (typeof req.query.state !== 'string' || req.query.state !== data.state || data.identity) throw new Error('Invalid state');
-    if (req.query.error === 'access_denied') return completeGoogleResponse(res, 'cancelled', channel);
+    logGoogleOAuthStage(req, diagnostics, stage, 'succeeded', correlationId);
+    if (typeof req.query.error === 'string') {
+      const providerError = GOOGLE_PROVIDER_ERRORS.has(req.query.error) ? req.query.error : 'unknown_provider_error';
+      stage = 'provider_error_handling';
+      logGoogleOAuthStage(req, diagnostics, stage, req.query.error === 'access_denied' ? 'cancelled' : 'provider_error', correlationId,
+        req.query.error === 'access_denied' ? undefined : providerError.toUpperCase());
+      if (req.query.error === 'access_denied') return completeGoogleResponse(res, 'cancelled', channel, req.id, diagnostics);
+      throw new AppError('Google sign-in could not be completed. Please try again.', 400, 'GOOGLE_PROVIDER_ERROR');
+    }
+    stage = 'authorization_code_validation';
     if (typeof req.query.code !== 'string' || req.query.code.length > 4096) throw new Error('Invalid code');
-    const identity: GoogleIdentity = await googleProvider.verifyCode(req.query.code, data.verifier, data.nonce);
+    logGoogleOAuthStage(req, diagnostics, stage, 'succeeded', correlationId);
+    stage = 'provider_code_exchange_and_identity_validation';
+    const identity: GoogleIdentity = await googleProvider.verifyCode(req.query.code, data.verifier, data.nonce, diagnostics ? correlationId : undefined);
+    logGoogleOAuthStage(req, diagnostics, stage, 'succeeded', correlationId);
     if (data.intent === 'ACCOUNT_DELETION' && data.userId) {
+      stage = 'account_deletion_identity_validation';
       await service.verifyDeletionIdentity(data.userId, identity.sub);
       res.cookie('electrohub_account_deletion_proof', createAccountDeletionProof(data.userId), {
         httpOnly: true,
@@ -171,19 +261,33 @@ export const callbackGoogle = async (req: Request, res: Response) => {
         path: '/api/account',
         maxAge: 5 * 60 * 1000,
       });
-      return completeGoogleResponse(res, 'success', channel);
+      logGoogleOAuthStage(req, diagnostics, stage, 'succeeded', correlationId);
+      return completeGoogleResponse(res, 'success', channel, req.id, diagnostics);
     }
-    const result = await service.signIn(identity);
+    stage = 'account_lookup_and_session_creation';
+    logGoogleOAuthStage(req, diagnostics, stage, 'started', correlationId);
+    const result = await service.signIn(identity, diagnostics ? correlationId : undefined);
     if ('linkingRequired' in result) {
       res.cookie(cookieName, seal({ ...data, identity, expiresAt: Date.now() + cookieOptions.maxAge }), cookieOptions);
-      return completeGoogleResponse(res, 'linking_required', channel);
+      logGoogleOAuthStage(req, diagnostics, stage, 'linking_required', correlationId);
+      return completeGoogleResponse(res, 'linking_required', channel, req.id, diagnostics);
     }
+    stage = 'refresh_cookie_issuance';
     setRefreshCookie(res, result.refreshToken);
-    completeGoogleResponse(res, 'success', channel);
+    logGoogleOAuthStage(req, diagnostics, 'account_lookup_and_session_creation', 'succeeded', correlationId);
+    logGoogleOAuthStage(req, diagnostics, stage, 'succeeded', correlationId);
+    logGoogleOAuthStage(req, diagnostics, 'completion_redirect', 'started', correlationId);
+    completeGoogleResponse(res, 'success', channel, req.id, diagnostics);
   } catch (error) {
     res.clearCookie(cookieName, clearOptions);
-    logger.error('GOOGLE_AUTH_FAILED', { operation: 'auth.google.callback.failed', error });
-    completeGoogleResponse(res, 'failure', channel);
+    const correlationId = channel ?? req.id;
+    logGoogleOAuthStage(req, diagnostics, stage, 'failed', correlationId, diagnosticCode(error));
+    const errorCode = diagnosticCode(error);
+    logger.error('GOOGLE_AUTH_FAILED', { operation: 'auth.google.callback.failed', stage, requestId: req.id, correlationId, errorCode });
+    completeGoogleResponse(res, 'failure', channel, req.id, diagnostics, {
+      stage,
+      errorCode,
+    });
   }
 };
 

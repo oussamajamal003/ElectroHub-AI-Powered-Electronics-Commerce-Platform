@@ -1,5 +1,24 @@
 import { apiClient, refreshPath, setAccessToken, type AuthScope } from '@/lib/api';
 import { User, LoginCredentials, RegisterData, AuthResponse, AdminMfaRequired, isAdminMfaRequired } from '../types';
+import { logGoogleOAuthStage } from '../oauthDiagnostics';
+
+function googleOAuthRequestId(correlationId?: string) {
+  return correlationId && /^[A-Za-z0-9_-]{1,100}$/.test(correlationId) ? correlationId : undefined;
+}
+
+function logGoogleOAuthApiFailure(correlationId: string, stage: string, error: unknown) {
+  if (error instanceof Error && 'status' in error && typeof error.status === 'number') {
+    const apiError = error as Error & { status: number; requestId?: string; code?: string };
+    logGoogleOAuthStage(correlationId, stage, {
+      httpStatus: apiError.status,
+      requestId: googleOAuthRequestId(apiError.requestId) ?? correlationId,
+      errorCode: apiError.code,
+      errorCategory: apiError.status === 0 ? 'network_or_client' : 'http',
+    });
+    return;
+  }
+  logGoogleOAuthStage(correlationId, stage, { requestId: correlationId, errorCategory: 'unexpected_response' });
+}
 
 export type LoginResult = VerificationResponse | AdminMfaRequired;
 
@@ -36,15 +55,48 @@ export const authApi = {
     return apiClient('/api/account', { method: 'DELETE', data: { confirmation: 'DELETE' }, sameOrigin: import.meta.env.PROD });
   },
 
-  finishGoogle: async (): Promise<{ user: User }> => {
-    const response = await apiClient<{ accessToken: string }>(refreshPath('customer'), { method: 'POST' });
+  finishGoogle: async (correlationId?: string): Promise<{ user: User }> => {
+    const requestId = googleOAuthRequestId(correlationId);
+    const headers = requestId ? { 'x-request-id': requestId } : undefined;
+    logGoogleOAuthStage(requestId ?? '', 'customer_refresh_started', { requestId });
+    let response: { accessToken: string };
+    try {
+      response = await apiClient<{ accessToken: string }>(refreshPath('customer'), {
+        method: 'POST', ...(headers ? { headers } : {}),
+      });
+      logGoogleOAuthStage(requestId ?? '', 'customer_refresh_succeeded', { requestId });
+    } catch (error) {
+      if (requestId) logGoogleOAuthApiFailure(requestId, 'customer_refresh_failed', error);
+      throw error;
+    }
+
     setAccessToken(response.accessToken);
-    return apiClient('/api/auth/me');
+    if (requestId) logGoogleOAuthStage(requestId, 'access_token_stored_in_memory', { requestId });
+
+    if (requestId) logGoogleOAuthStage(requestId, 'current_user_request_started', { requestId });
+    try {
+      const currentUser = await apiClient<{ user: User }>('/api/auth/me', headers ? { headers } : {});
+      if (requestId) logGoogleOAuthStage(requestId, 'current_user_received', { requestId });
+      return currentUser;
+    } catch (error) {
+      if (requestId) logGoogleOAuthApiFailure(requestId, 'current_user_failed', error);
+      throw error;
+    }
   },
 
-  linkGoogle: async (password: string): Promise<void> => {
-    const response = await apiClient<{ accessToken: string }>('/api/auth/google/link', { method: 'POST', data: { password }, sameOrigin: import.meta.env.PROD });
-    setAccessToken(response.accessToken);
+  linkGoogle: async (password: string, correlationId?: string): Promise<void> => {
+    const requestId = googleOAuthRequestId(correlationId);
+    try {
+      const response = await apiClient<{ accessToken: string }>('/api/auth/google/link', {
+        method: 'POST', data: { password }, sameOrigin: import.meta.env.PROD,
+        ...(requestId ? { headers: { 'x-request-id': requestId } } : {}),
+      });
+      setAccessToken(response.accessToken);
+      if (requestId) logGoogleOAuthStage(requestId, 'account_link_succeeded', { requestId });
+    } catch (error) {
+      if (requestId) logGoogleOAuthApiFailure(requestId, 'account_link_failed', error);
+      throw error;
+    }
   },
   login: async (credentials: LoginCredentials): Promise<LoginResult> => {
     const response = await apiClient<LoginResult>('/api/auth/login', {

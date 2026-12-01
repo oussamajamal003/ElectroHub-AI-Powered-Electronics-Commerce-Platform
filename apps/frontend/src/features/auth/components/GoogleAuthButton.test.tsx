@@ -10,13 +10,16 @@ describe('Google sign-in and secure linking UI', () => {
   const popup = { closed: false, close: vi.fn() };
   const success = vi.fn().mockResolvedValue(undefined);
   const busy = vi.fn();
-  const respond = (status: string, origin = window.location.origin) => {
+  const respond = (status: string, origin = window.location.origin, details: Record<string, string> = {}) => {
+    const openedUrl = vi.mocked(window.open).mock.lastCall?.[0];
+    const correlationId = openedUrl ? new URL(openedUrl, window.location.origin).searchParams.get('channel') : undefined;
     const event = new Event('message');
-    Object.assign(event, { origin, source: popup, data: { type: 'electrohub-google', status } });
+    Object.assign(event, { origin, source: popup, data: { type: 'electrohub-google', status, correlationId, requestId: 'callback-request-1', ...details } });
     fireEvent(window, event);
   };
   beforeEach(() => {
     vi.clearAllMocks();
+    window.history.replaceState({}, '', '/');
     vi.spyOn(window, 'open').mockReturnValue(popup as unknown as Window);
     vi.mocked(authApi.linkGoogle).mockResolvedValue(undefined);
   });
@@ -38,6 +41,61 @@ describe('Google sign-in and secure linking UI', () => {
     await open();
     expect(window.open).toHaveBeenCalledWith(expect.stringMatching(/^https?:\/\/[^/]+\/api\/auth\/google\/start\?channel=/),
       'electrohub-google', expect.stringContaining('popup'));
+  });
+  it('opts the transaction into diagnostics only when the storefront URL requests it', async () => {
+    vi.stubEnv('PROD', true);
+    window.history.replaceState({}, '', '/?oauthDiagnostics=1');
+    await open();
+    expect(window.open).toHaveBeenCalledWith(expect.stringMatching(/^https?:\/\/[^/]+\/api\/auth\/google\/start\?channel=[^&]+&diagnostics=1$/),
+      'electrohub-google', expect.stringContaining('popup'));
+  });
+  it('passes the completion correlation ID into session restoration', async () => {
+    await open();
+    respond('success');
+    await waitFor(() => expect(success).toHaveBeenCalledWith(expect.any(String)));
+    const openedUrl = vi.mocked(window.open).mock.lastCall?.[0];
+    if (!openedUrl) throw new Error('Expected a Google sign-in popup to be opened.');
+    const url = new URL(openedUrl, window.location.origin);
+    expect(success).toHaveBeenCalledWith(url.searchParams.get('channel'));
+  });
+  it('logs only safe stages when opt-in diagnostics are enabled', async () => {
+    window.history.replaceState({}, '', '/?oauthDiagnostics=1');
+    const info = vi.spyOn(console, 'info').mockImplementation(() => undefined);
+    await open();
+    respond('success');
+    await waitFor(() => expect(info).toHaveBeenCalledWith('[ElectroHub OAuth]', expect.objectContaining({
+      stage: 'completion_message_received', status: 'success', transport: 'postMessage', requestId: 'callback-request-1',
+    })));
+    expect(JSON.stringify(info.mock.calls)).not.toContain('opaque-access-token');
+  });
+  it('captures a safe callback failure stage and code from the completion message', async () => {
+    window.history.replaceState({}, '', '/?oauthDiagnostics=1');
+    const info = vi.spyOn(console, 'info').mockImplementation(() => undefined);
+    await open();
+    respond('failure', window.location.origin, {
+      backendStage: 'provider_code_exchange_and_identity_validation', errorCode: 'GOOGLE_AUTH_FAILED',
+    });
+    await waitFor(() => expect(info).toHaveBeenCalledWith('[ElectroHub OAuth]', expect.objectContaining({
+      stage: 'callback_failure_received', status: 'failure',
+      backendStage: 'provider_code_exchange_and_identity_validation', errorCode: 'GOOGLE_AUTH_FAILED',
+    })));
+    expect(screen.getByText('Google sign-in could not be completed. Please try again.')).toBeVisible();
+    expect(JSON.stringify(info.mock.calls)).not.toContain('authorization-code-value');
+  });
+  it('retains the backend request ID when the callback transaction cookie is unavailable', async () => {
+    window.history.replaceState({}, '', '/?oauthDiagnostics=1');
+    const info = vi.spyOn(console, 'info').mockImplementation(() => undefined);
+    await open();
+    const event = new Event('message');
+    Object.assign(event, {
+      origin: window.location.origin,
+      source: popup,
+      data: { type: 'electrohub-google', status: 'failure', requestId: 'callback-request-2' },
+    });
+    fireEvent(window, event);
+    await waitFor(() => expect(info).toHaveBeenCalledWith('[ElectroHub OAuth]', expect.objectContaining({
+      stage: 'completion_message_received', status: 'failure', reason: 'missing_correlation_id', requestId: 'callback-request-2',
+    })));
   });
   it('shows a safe retryable provider error', async () => {
     await open(); respond('failure');
@@ -77,7 +135,10 @@ describe('Google sign-in and secure linking UI', () => {
     expect(screen.getByText(/An existing ElectroHub account/)).toBeVisible();
     await userEvent.type(screen.getByLabelText('ElectroHub account password'), 'password-proof');
     fireEvent.submit(screen.getByLabelText('ElectroHub account password').closest('form')!);
-    await waitFor(() => expect(authApi.linkGoogle).toHaveBeenCalledWith('password-proof'));
+    const openedUrl = vi.mocked(window.open).mock.lastCall?.[0];
+    if (!openedUrl) throw new Error('Expected a Google sign-in popup to be opened.');
+    const correlationId = new URL(openedUrl, window.location.origin).searchParams.get('channel');
+    await waitFor(() => expect(authApi.linkGoogle).toHaveBeenCalledWith('password-proof', correlationId));
     expect(success).toHaveBeenCalledOnce();
   });
   it('never exposes backend/provider details on linking failure', async () => {

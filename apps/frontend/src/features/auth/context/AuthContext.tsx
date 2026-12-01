@@ -20,7 +20,7 @@ interface AuthContextValue extends AuthState {
   retrySession: () => void;
   isLoggingOut: boolean;
   rememberedUser: Pick<User, 'firstName' | 'lastName'> | null;
-  finishGoogle: () => Promise<void>;
+  finishGoogle: (correlationId?: string) => Promise<void>;
   /** Customer sign-in establishes the session. An administrator's password proof returns `requiresMfa` and establishes nothing. */
   login: (credentials: LoginCredentials) => Promise<LoginResult>;
   /** Establishes an administrator session after the MFA challenge, enrollment or invitation acceptance succeeded. */
@@ -368,8 +368,8 @@ function ScopedAuthProvider({ children, scope, queryClient: ownQueryClient, rest
     return response.user;
   };
 
-  const finishGoogle = async () => {
-    const { user } = await authApi.finishGoogle();
+  const finishGoogle = async (correlationId?: string) => {
+    const { user } = await authApi.finishGoogle(correlationId);
     queryClient.clear();
     setSessionVerified(true);
     remember(user);

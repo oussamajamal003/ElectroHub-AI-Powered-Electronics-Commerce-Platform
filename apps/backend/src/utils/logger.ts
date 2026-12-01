@@ -71,11 +71,14 @@ export function createApplicationLogger(directory = process.env.ELECTROHUB_LOG_D
       // truncated metadata and original symbol payloads cannot bypass redaction.
       const clean = sanitize(Object.assign({ level, message: info.message }, info)) as Record<string, unknown>;
       const requestId = sanitize(logContext.getStore()?.requestId ?? clean.requestId);
+      const explicitCorrelationId = sanitize(clean.correlationId);
+      const correlationId = typeof explicitCorrelationId === 'string' && /^[A-Za-z0-9_-]{1,100}$/.test(explicitCorrelationId)
+        ? explicitCorrelationId : undefined;
       return { ...clean, level, message: clean.message, [Symbol.for('level')]: level,
         timestamp: new Date().toISOString(), severity: level, service: 'backend',
         environment: process.env.NODE_ENV || 'development', pid: process.pid, instanceId,
         requestId,
-        correlationId: requestId ?? sanitize(clean.correlationId) ?? instanceId,
+        correlationId: correlationId ?? requestId ?? instanceId,
         eventId: randomUUID(),
         operation: clean.operation ?? clean.event ?? String(clean.message).toLowerCase().replace(/[^a-z0-9]+/g, '.').slice(0, 100) };
     })(), winston.format.json()),

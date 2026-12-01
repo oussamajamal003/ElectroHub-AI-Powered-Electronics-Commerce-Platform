@@ -29,4 +29,21 @@ describe('customer authentication proxy requests', () => {
     expect(mocks.setAccessToken).toHaveBeenNthCalledWith(1, 'login-token');
     expect(mocks.setAccessToken).toHaveBeenNthCalledWith(2, 'verified-token');
   });
+
+  it('correlates Google refresh and current-user requests', async () => {
+    vi.stubEnv('PROD', true);
+    mocks.apiClient
+      .mockResolvedValueOnce({ accessToken: 'opaque-access-token' })
+      .mockResolvedValueOnce({ user: { id: 'user-id' } });
+
+    await authApi.finishGoogle('79b17bb2-9c24-4f92-9ce4-b8e91b3df21f');
+
+    expect(mocks.apiClient).toHaveBeenNthCalledWith(1, '/api/auth/customer/refresh', expect.objectContaining({
+      method: 'POST', headers: { 'x-request-id': '79b17bb2-9c24-4f92-9ce4-b8e91b3df21f' },
+    }));
+    expect(mocks.apiClient).toHaveBeenNthCalledWith(2, '/api/auth/me', {
+      headers: { 'x-request-id': '79b17bb2-9c24-4f92-9ce4-b8e91b3df21f' },
+    });
+    expect(mocks.setAccessToken).toHaveBeenCalledWith('opaque-access-token');
+  });
 });
