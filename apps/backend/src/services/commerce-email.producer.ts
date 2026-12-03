@@ -107,8 +107,10 @@ const common = (order: OrderFacts, occurredAt: Date) => ({ v: SNAPSHOT_VERSION, 
  * ORDER_CONFIRMED + PAYMENT_CONFIRMED, from the committed Order's immutable purchase snapshot and the verified Payment, inside the
  * payment finalization transaction (PaymentService.markPaid). `card` is the provider-verified brand/last4 just persisted.
  */
-export async function enqueuePaymentSucceeded(tx: Tx, input: { orderId: string; paidAt: Date; card: { brand: string; last4: string } | null }) {
+export async function enqueuePaymentSucceeded(tx: Tx, input: { orderId: string; paidAt: Date; card: { brand: string; last4: string } | null },
+  onStage?: (stage: string) => void) {
   if (!commerceEmailEnqueueEnabled()) return [];
+  onStage?.('email_order_snapshot_read');
   const order = await orderFacts(tx, input.orderId);
   if (!order.payment || order.payment.status !== 'SUCCEEDED' || order.status !== 'CONFIRMED') {
     throw new AppError('Payment confirmation emails require a confirmed paid order.', 409, 'COMMERCE_EMAIL_NOT_AUTHORITATIVE');
@@ -119,17 +121,17 @@ export async function enqueuePaymentSucceeded(tx: Tx, input: { orderId: string; 
   const imageSources = commerceEmailConfig().imageSources;
   const card = input.card && /^[a-z_]{1,32}$/.test(input.card.brand) && /^\d{4}$/.test(input.card.last4) ? input.card : null;
   return [
-    await insertEvent(tx, { key: eventKeys.orderConfirmed(order.id), type: 'ORDER_CONFIRMED', orderId: order.id, paymentId: null,
+    (onStage?.('email_order_confirmed_insert'), await insertEvent(tx, { key: eventKeys.orderConfirmed(order.id), type: 'ORDER_CONFIRMED', orderId: order.id, paymentId: null,
       userId: order.userId, occurredAt: input.paidAt, account, snapshot: { ...base, type: 'ORDER_CONFIRMED',
         items: order.items.map(item => ({ name: item.productName, sku: item.sku, quantity: item.quantity, unitPrice: decimal(item.unitPrice),
           lineTotal: decimal(item.lineTotal), imageUrl: safeEmailImageUrl(item.productImageUrl, imageSources) })),
         subtotal: decimal(order.subtotal), shipping: decimal(order.shippingCost), total: decimal(order.total), currency: order.currency,
         delivery: delivery(order),
         shippingAddress: { recipient: order.shippingRecipient, line1: order.shippingLine1, line2: order.shippingLine2, city: order.shippingCity,
-          state: order.shippingState, postalCode: order.shippingPostalCode, country: order.shippingCountry } } }),
-    await insertEvent(tx, { key: eventKeys.paymentSucceeded(order.payment.id), type: 'PAYMENT_CONFIRMED', orderId: order.id,
+          state: order.shippingState, postalCode: order.shippingPostalCode, country: order.shippingCountry } } })),
+    (onStage?.('email_payment_confirmed_insert'), await insertEvent(tx, { key: eventKeys.paymentSucceeded(order.payment.id), type: 'PAYMENT_CONFIRMED', orderId: order.id,
       paymentId: order.payment.id, userId: order.userId, occurredAt: input.paidAt, account, snapshot: { ...base, type: 'PAYMENT_CONFIRMED',
-        amount: decimal(order.payment.amount), currency: order.payment.currency, paidAt: input.paidAt.toISOString(), card } }),
+        amount: decimal(order.payment.amount), currency: order.payment.currency, paidAt: input.paidAt.toISOString(), card } })),
   ];
 }
 
