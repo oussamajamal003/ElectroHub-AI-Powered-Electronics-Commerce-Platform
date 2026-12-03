@@ -45,7 +45,13 @@ export class CommerceEmailDispatcher {
   constructor(private readonly db: PrismaClient, private readonly transport: CommerceEmailTransport, private readonly render: Renderer,
     private readonly config: Pick<CommerceEmailConfig, 'sendMode' | 'allowedRecipients' | 'origin' | 'batchSize' | 'concurrency' | 'leaseMs'>,
     private readonly workerInstanceId: string = randomUUID(), private readonly now: () => number = Date.now,
-    private readonly notificationOrderId?: string) {}
+    private readonly notificationOrderId?: string, private readonly orderIds: readonly string[] = []) {}
+
+  private scopedOrders() {
+    return this.orderIds.length
+      ? Prisma.sql`AND "orderId" IN (${Prisma.join(this.orderIds.map(id => Prisma.sql`${id}::uuid`))})`
+      : Prisma.empty;
+  }
 
   get paused() { return this.now() < this.pausedUntil; }
 
@@ -74,7 +80,7 @@ export class CommerceEmailDispatcher {
       WITH due AS (
         SELECT "id" FROM "commerce_email_outbox"
         WHERE "dispatchState" IN ('READY', 'RETRY_WAIT') AND "nextAttemptAt" <= ${DB_NOW}
-          AND "createdAt" > ${DB_NOW} - make_interval(secs => ${MAX_RETRY_AGE_MS / 1000}::float8) ${allowlist} ${orderScope}
+          AND "createdAt" > ${DB_NOW} - make_interval(secs => ${MAX_RETRY_AGE_MS / 1000}::float8) ${allowlist} ${orderScope} ${this.scopedOrders()}
         ORDER BY "nextAttemptAt", "createdAt", "id"
         LIMIT ${limit}
         FOR UPDATE SKIP LOCKED)
@@ -89,6 +95,7 @@ export class CommerceEmailDispatcher {
       snapshot: true, templateVersion: true, createdAt: true, leaseToken: true } });
     if (!row || row.leaseToken !== claim.leaseToken) return 'LOST';
     if (this.notificationOrderId && (row.orderId !== this.notificationOrderId || row.type !== 'ORDER_OUT_FOR_DELIVERY')) return this.release(claim);
+    if (this.orderIds.length && (!row.orderId || !this.orderIds.includes(row.orderId))) return this.release(claim);
     const log = { outboxId: claim.id, type: row.type, orderId: row.orderId, templateVersion: row.templateVersion, workerInstanceId: this.workerInstanceId };
     if (this.paused) return this.release(claim);
     const parsed = commerceEmailSnapshot.safeParse(row.snapshot);
@@ -235,7 +242,7 @@ export class CommerceEmailDispatcher {
         ? Prisma.sql`AND "orderId" = ${this.notificationOrderId}::uuid AND "type" = 'ORDER_OUT_FOR_DELIVERY'` : Prisma.empty;
       const expired = await tx.$queryRaw<Claim[]>(Prisma.sql`
         SELECT "id", "leaseToken"::text AS "leaseToken" FROM "commerce_email_outbox"
-        WHERE "dispatchState" = 'LEASED' AND "leaseUntil" <= ${DB_NOW} ${orderScope}
+        WHERE "dispatchState" = 'LEASED' AND "leaseUntil" <= ${DB_NOW} ${orderScope} ${this.scopedOrders()}
         ORDER BY "leaseUntil", "id" LIMIT ${limit} FOR UPDATE SKIP LOCKED`);
       for (const claim of expired) {
         const attempt = await tx.commerceEmailAttempt.findFirst({ where: { outboxId: claim.id, leaseToken: claim.leaseToken },

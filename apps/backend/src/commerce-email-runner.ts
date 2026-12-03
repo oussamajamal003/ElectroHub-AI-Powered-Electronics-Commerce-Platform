@@ -13,6 +13,7 @@ import { renderCommerceEmail } from './emails/commerce/templates.js';
 import { logCommerceEmailRuntime } from './services/commerce-email.runtime.js';
 import { brevoDeliveryEvents, DELIVERY_SYNC_INTERVAL_MS, reconcileDeliveries } from './services/commerce-email.delivery.js';
 import { recordWorkerHealth } from './utils/worker-health.js';
+import { parseCommerceEmailWorkerOptions } from './services/commerce-email-worker-options.js';
 
 /**
  * Task 03.8 dedicated commerce email worker (`npm run email:worker`). Started only explicitly; importing services never starts it.
@@ -20,16 +21,19 @@ import { recordWorkerHealth } from './utils/worker-health.js';
  */
 const workerInstanceId = randomUUID();
 const HEARTBEAT_MS = 60_000;
+const workerOptions = parseCommerceEmailWorkerOptions(process.argv.slice(2));
 installFatalLogging();
 const config = commerceEmailConfig();
 const isolation = resolvePaymentIsolation();
 const permission = dispatchPermission(config, { kind: isolation.target, identity: isolation.identity });
 logSafely(permission.allowed ? 'info' : 'error', 'Commerce email worker permission resolved', { event: 'email_worker_permission',
   workerInstanceId, allowed: permission.allowed, reason: permission.reason, identity: permission.identity, sendMode: config.sendMode,
-  allowlistSize: config.allowedRecipients.length, batchSize: config.batchSize, concurrency: config.concurrency });
-const pushAllowed = pushDispatchAllowed({ kind: isolation.target, identity: isolation.identity });
+  allowlistSize: config.allowedRecipients.length, batchSize: config.batchSize, concurrency: config.concurrency,
+  emailOnly: workerOptions.emailOnly, scopedOrderCount: workerOptions.orderIds.length });
+const pushAllowed = !workerOptions.emailOnly && pushDispatchAllowed({ kind: isolation.target, identity: isolation.identity });
 if (!permission.allowed && !pushAllowed) throw new Error(`Commerce email worker refused: ${permission.reason} (${permission.identity}).`);
 const notificationOrderId = process.env.CUSTOMER_NOTIFICATION_ORDER_ID?.trim() || undefined;
+if (notificationOrderId && workerOptions.orderIds.length) throw new Error('Commerce email order scope cannot be combined with delivery notification scope.');
 if (notificationOrderId && (env.NODE_ENV !== 'development' || !/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(notificationOrderId))) {
   throw new Error('Notification order scope is valid only for a development UUID target.');
 }
@@ -40,9 +44,10 @@ const transport: CommerceEmailTransport = !permission.allowed ? { name: 'CAPTURE
   return { name: 'BREVO' as const, send: message => provider.sendTransactionalEmail({ to: message.to, subject: message.subject,
     htmlContent: message.html, textContent: message.text, tags: message.tags }) };
 })();
-const dispatcher = new CommerceEmailDispatcher(prisma, transport, renderCommerceEmail, config, workerInstanceId, Date.now, notificationOrderId);
+const dispatcher = new CommerceEmailDispatcher(prisma, transport, renderCommerceEmail, config, workerInstanceId, Date.now, notificationOrderId, workerOptions.orderIds);
 // Provider delivery outcomes are read back (never resent) only when real Brevo sends happen; capture mode has no provider log.
-const deliverySource = config.sendMode !== 'capture' && env.BREVO_API_KEY ? brevoDeliveryEvents(env.BREVO_API_KEY, config.providerTimeoutMs) : null;
+const deliverySource = !workerOptions.orderIds.length && config.sendMode !== 'capture' && env.BREVO_API_KEY
+  ? brevoDeliveryEvents(env.BREVO_API_KEY, config.providerTimeoutMs) : null;
 let nextDeliverySync = 0;
 const pushDispatcher = pushAllowed ? new CustomerPushDispatcher(prisma, realPushTransport(), notificationOrderId) : null;
 
@@ -54,7 +59,7 @@ process.on('SIGINT', stop);
 // A Node-owned IPC child can drain its current batch on Windows. A parent loss
 // stops new claims; durable leases remain authoritative after forced shutdown.
 if (process.connected) process.on('disconnect', stop);
-const once = process.argv.includes('--once');
+const once = workerOptions.once;
 
 async function main() {
   let ready = false; let failures = 0; let nextHeartbeat = 0;

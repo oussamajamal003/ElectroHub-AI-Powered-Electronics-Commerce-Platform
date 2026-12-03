@@ -27,6 +27,29 @@ describe('one-order notification dispatch scope', () => {
     }
   });
 
+  it('limits email claims and expired-lease recovery to an explicit set of orders', async () => {
+    const secondOrder = '4e0a667c-ba38-4b53-870b-59e1f6eb3515';
+    const queries: { sql: string; values: unknown[] }[] = [];
+    const query = vi.fn(async (statement: { sql: string; values: unknown[] }) => { queries.push(statement); return []; });
+    const tx = { $queryRaw: query, commerceEmailAttempt: { findFirst: vi.fn() }, $executeRaw: vi.fn() };
+    const transaction = vi.fn(async (operation: (client: typeof tx) => Promise<unknown>) => operation(tx));
+    const db = { $queryRaw: query, $transaction: transaction };
+    const dispatcher = new CommerceEmailDispatcher(db as unknown as PrismaClient, { name: 'BREVO', send: vi.fn() }, vi.fn(), {
+      sendMode: 'live', allowedRecipients: [], origin: 'https://electrohub-commerce.vercel.app', batchSize: 10, concurrency: 1, leaseMs: 60_000,
+    }, 'worker-test', Date.now, undefined, [orderId, secondOrder]);
+
+    await dispatcher.claim();
+    await dispatcher.recoverExpired();
+
+    expect(queries).toHaveLength(2);
+    for (const statement of queries) {
+      expect(statement.sql).toContain('"orderId" IN');
+      expect(statement.values).toContain(orderId);
+      expect(statement.values).toContain(secondOrder);
+      expect(statement.sql).not.toContain("'ORDER_OUT_FOR_DELIVERY'");
+    }
+  });
+
   it('limits push claims and exhausted-lease handling and skips global subscription cleanup', async () => {
     const queries: { sql: string; values: unknown[] }[] = [];
     const db = {

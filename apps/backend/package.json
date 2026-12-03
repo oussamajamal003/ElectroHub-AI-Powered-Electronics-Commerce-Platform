@@ -18,6 +18,7 @@
     "test:release:stack": "node scripts/release-e2e-stack.cjs",
     "payment:worker": "tsx src/bootstrap.ts --payment-worker",
     "email:worker": "tsx src/bootstrap.ts --commerce-email-worker",
+    "email:reconcile-uncertain": "tsx src/commerce-email-reconcile-uncertain.ts",
     "email:pg": "node scripts/commerce-email-pg.cjs",
     "payment:dev:preflight": "node scripts/dev-payment-runtime.cjs --preflight",
     "payment:dev": "node scripts/dev-payment-runtime.cjs --start --allow-dev-recovery",
