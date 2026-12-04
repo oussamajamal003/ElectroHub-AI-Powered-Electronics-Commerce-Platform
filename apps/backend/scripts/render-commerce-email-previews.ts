@@ -8,8 +8,9 @@ import { resolve } from 'node:path';
 import { TEMPLATE_VERSION } from '../src/services/commerce-email.domain.js';
 import { commerceEmailFixtures, type CommerceEmailFixtureName } from '../src/emails/commerce/fixtures.js';
 import { renderCommerceEmail } from '../src/emails/commerce/templates.js';
+import { resolveCustomerEmailOrigin } from '../src/emails/customer-origin.js';
 
-const PREVIEW_ORIGIN = 'http://localhost:5173';
+const PREVIEW_ORIGIN = resolveCustomerEmailOrigin({ ...process.env, NODE_ENV: 'production' });
 
 function main(): void {
   const outArg = process.argv[2];
@@ -30,6 +31,10 @@ function main(): void {
   }
 
   const names = Object.keys(commerceEmailFixtures) as CommerceEmailFixtureName[];
+  if (!PREVIEW_ORIGIN) {
+    console.error('A trusted customer email origin could not be resolved');
+    process.exit(1);
+  }
   for (const name of names) {
     const email = renderCommerceEmail(commerceEmailFixtures[name], { origin: PREVIEW_ORIGIN }, TEMPLATE_VERSION);
     writeFileSync(resolve(outDir, `${name}.html`), email.html, 'utf8');

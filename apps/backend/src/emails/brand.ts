@@ -8,6 +8,7 @@
  * No signed or private URLs, no secrets, and no hard-coded production host: the origin always comes from configuration.
  */
 import { escapeHtml } from './commerce/escape.js';
+import { resolveCustomerEmailOrigin } from './customer-origin.js';
 
 export const BRAND_NAME = 'ElectroHub';
 export const EMAIL_LOGO_PATH = '/brand/electrohub-email-logo.png';
@@ -39,7 +40,8 @@ function safeUrl(value: string | undefined | null): URL | null {
 export function resolveEmailLogoUrl(origin?: string | null, env: NodeJS.ProcessEnv = process.env): string | null {
   const explicit = safeUrl(env.EMAIL_LOGO_URL);
   if (explicit) return explicit.href;
-  const base = safeUrl(origin) ?? safeUrl(env.COMMERCE_EMAIL_ORIGIN) ?? safeUrl(env.FRONTEND_URL);
+  if (origin !== undefined && origin !== null && !safeUrl(origin)) return null;
+  const base = safeUrl(origin) ?? safeUrl(resolveCustomerEmailOrigin(env));
   return base ? new URL(EMAIL_LOGO_PATH, base.origin).href : null;
 }
 
@@ -57,7 +59,7 @@ const wordmark = `<span style="font-family:${FONT};font-size:24px;line-height:32
 /** The shared header block: centered logo (or the text wordmark fallback) and, for a renamed store, its name. */
 export function renderEmailHeader(options: EmailHeaderOptions = {}): string {
   const logo = resolveEmailLogoUrl(options.origin);
-  const siteOrigin = safeUrl(options.origin) ?? safeUrl(process.env.COMMERCE_EMAIL_ORIGIN) ?? safeUrl(process.env.FRONTEND_URL);
+  const siteOrigin = safeUrl(options.origin) ?? safeUrl(resolveCustomerEmailOrigin());
   const image = logo
     ? `<img data-brand-logo="electrohub" src="${escapeHtml(logo)}" width="${EMAIL_LOGO_WIDTH}" height="${EMAIL_LOGO_HEIGHT}" alt="${BRAND_NAME}" `
       + `style="display:block;border:0;outline:none;text-decoration:none;width:${EMAIL_LOGO_WIDTH}px;height:${EMAIL_LOGO_HEIGHT}px;margin:0 auto;`

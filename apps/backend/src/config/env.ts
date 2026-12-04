@@ -201,13 +201,13 @@ export const envSchema = z.object({
       message: 'Seed administrator provisioning cannot be enabled in production' });
   }
   if (data.NODE_ENV === 'production') {
-    if (!isPublicProductionOrigin(data.FRONTEND_URL)) {
+    if (data.FRONTEND_URL !== 'https://electrohub-commerce.vercel.app') {
       ctx.addIssue({ code: z.ZodIssueCode.custom, path: ['FRONTEND_URL'],
-        message: 'FRONTEND_URL must be one canonical public HTTPS origin in production' });
+        message: 'FRONTEND_URL must be exactly https://electrohub-commerce.vercel.app in production' });
     }
-    if (data.COMMERCE_EMAIL_ORIGIN && !isPublicProductionOrigin(data.COMMERCE_EMAIL_ORIGIN)) {
+    if (data.COMMERCE_EMAIL_ORIGIN && data.COMMERCE_EMAIL_ORIGIN !== 'https://electrohub-commerce.vercel.app') {
       ctx.addIssue({ code: z.ZodIssueCode.custom, path: ['COMMERCE_EMAIL_ORIGIN'],
-        message: 'COMMERCE_EMAIL_ORIGIN must be one canonical public HTTPS origin in production' });
+        message: 'COMMERCE_EMAIL_ORIGIN must be exactly https://electrohub-commerce.vercel.app in production' });
     }
     const googleConfigured = Boolean(data.GOOGLE_CLIENT_ID || data.GOOGLE_CLIENT_SECRET || data.GOOGLE_REDIRECT_URI);
     if (googleConfigured && !(data.GOOGLE_CLIENT_ID && data.GOOGLE_CLIENT_SECRET && data.GOOGLE_REDIRECT_URI)) {

@@ -10,8 +10,8 @@ const validProductionEnv = {
   JWT_SECRET: 'Uy#8vQmLpZ$2nXrT!wA3kDjF@eHsBcGq',  // 32 chars, diverse, no placeholder
   JWT_REFRESH_SECRET: 'Rk@9wNfJbX#4mCpL&eHsAv!2DqZtGcYu',
   OTP_HASH_SECRET: 'Mn$7bVsKpX!3rLdFe@cZwHqJuA#2NtGy',  // 32 chars, diverse
-  FRONTEND_URL: 'https://electrohub.example.com',
-  CORS_ALLOWED_ORIGINS: 'https://electrohub.example.com',
+  FRONTEND_URL: 'https://electrohub-commerce.vercel.app',
+  CORS_ALLOWED_ORIGINS: 'https://electrohub-commerce.vercel.app',
   BREVO_API_KEY: 'xkeysib-' + 'a'.repeat(60),  // realistic non-placeholder key
   BREVO_SENDER_EMAIL: 'noreply@electrohub.example.com',
   BREVO_SENDER_NAME: 'ElectroHub',
@@ -26,12 +26,42 @@ const baseProductionEnv = {
   JWT_SECRET: 'a'.repeat(32),
   JWT_REFRESH_SECRET: 'b'.repeat(32),
   OTP_HASH_SECRET: 'c'.repeat(32),
-  FRONTEND_URL: 'https://electrohub.example.com',
-  CORS_ALLOWED_ORIGINS: 'https://electrohub.example.com',
+  FRONTEND_URL: 'https://electrohub-commerce.vercel.app',
+  CORS_ALLOWED_ORIGINS: 'https://electrohub-commerce.vercel.app',
   AI_SERVICE_API_KEY: 'd'.repeat(32),
 };
 
 describe('envSchema production URL validation', () => {
+  it('accepts the documented Vercel origin for CORS, email, Google OAuth, and WebAuthn', () => {
+    const origin = 'https://electrohub-commerce.vercel.app';
+    const result = envSchema.safeParse({
+      ...validProductionEnv,
+      FRONTEND_URL: origin,
+      CORS_ALLOWED_ORIGINS: origin,
+      COMMERCE_EMAIL_ORIGIN: origin,
+      GOOGLE_CLIENT_ID: 'google-client-id',
+      GOOGLE_CLIENT_SECRET: 'google-client-secret',
+      GOOGLE_REDIRECT_URI: `${origin}/api/auth/google/callback`,
+      WEBAUTHN_ORIGIN: origin,
+      WEBAUTHN_RP_ID: 'electrohub-commerce.vercel.app',
+    });
+
+    expect(result.success).toBe(true);
+  });
+
+  it('rejects a WebAuthn relying party ID that contains a scheme instead of a hostname', () => {
+    const result = envSchema.safeParse({
+      ...baseProductionEnv,
+      WEBAUTHN_ORIGIN: 'https://electrohub-commerce.vercel.app',
+      WEBAUTHN_RP_ID: 'https://electrohub-commerce.vercel.app',
+    });
+
+    expect(result.success).toBe(false);
+    if (!result.success) {
+      expect(result.error.issues.map((issue) => issue.path.join('.'))).toContain('WEBAUTHN_RP_ID');
+    }
+  });
+
   it('returns a Zod validation error instead of throwing ERR_INVALID_URL when GOOGLE_REDIRECT_URI is malformed', () => {
     const result = envSchema.safeParse({
       ...baseProductionEnv,
@@ -52,7 +82,7 @@ describe('envSchema production URL validation', () => {
       ...baseProductionEnv,
       GOOGLE_CLIENT_ID: 'google-client-id',
       GOOGLE_CLIENT_SECRET: 'google-client-secret',
-      GOOGLE_REDIRECT_URI: 'https://electrohub.example.com/api/auth/google/callback',
+      GOOGLE_REDIRECT_URI: 'https://electrohub-commerce.vercel.app/api/auth/google/callback',
     });
 
     if (!result.success) {

@@ -24,14 +24,14 @@ Use the repository root as the Vercel Root Directory.
 | Development Command | `npm run dev --workspace=@electrohub/frontend` |
 | Node.js | 22.19.0 from `.nvmrc` |
 
-The repository includes `vercel.json`: exact `/api` and `/api/:path*` rewrites proxy to the Render API before the SPA fallback. The rewrite preserves the full path, query, method, and request headers; Vercel forwards upstream redirects and `Set-Cookie` responses. Ordinary frontend REST and Socket.IO calls remain pointed directly at Render by the Vite origin settings. Customer cookie-authentication requests and Google OAuth use the same-origin proxy so the browser's HttpOnly cookies are available to both the callback and subsequent refresh/logout requests. Run `npm run validate:vercel` locally.
+The repository includes `vercel.json`: exact `/api` and `/api/:path*` rewrites proxy to the Render API before the SPA fallback. Commerce REST uses relative `/api/...` URLs and therefore stays same-origin through those rewrites. The rewrite preserves the full path, query, method, and request headers; Vercel forwards upstream redirects and `Set-Cookie` responses. Socket.IO is not rewritten by Vercel: configure `VITE_SOCKET_URL` to the Render API origin directly. The backend validates the exact Vercel origin for Socket.IO handshakes. Customer cookie-authentication requests and Google OAuth use the same-origin proxy so the browser's HttpOnly cookies are available to both the callback and subsequent refresh/logout requests. Run `npm run validate:vercel` locally.
 
 ## Browser environment variables
 
 Configure these only as build-time Vite variables:
 
-- `VITE_API_BASE_URL`: exact public HTTPS origin of Render `electrohub-api`, with no `/api` path.
-- `VITE_SOCKET_URL`: exact public HTTPS origin of Render `electrohub-api`, or omit it to reuse `VITE_API_BASE_URL`.
+- `VITE_API_BASE_URL`: leave unset/empty in production. The same-origin `/api` paths are routed by Vercel to the backend.
+- `VITE_SOCKET_URL`: `https://electrohub-api-0ub1.onrender.com`. This connection goes directly to the backend and uses namespace `/delivery`, transport path `/socket.io`, WebSocket with polling fallback, and token auth.
 - `VITE_STRIPE_PUBLISHABLE_KEY`: Stripe Test Mode publishable key only.
 - `VITE_IMAGE_SEARCH_ENABLED`: `false` unless the operator has separately approved public image search.
 
@@ -43,16 +43,18 @@ Never place database URLs, JWT/OTP secrets, Stripe secret/webhook credentials, B
 
 | Service | Repository root | Runtime | Plan | Region | Health | Auto deploy |
 |---|---|---|---|---|---|---|
-| `electrohub-api` | `.` | Node 22.19.0 | Free | Frankfurt | `/health/ready` | Disabled |
-| `electrohub-ai` | `.` | Docker | Free | Frankfurt | `/health` | Disabled |
+| `electrohub-api` | `.` | Node 22.19.0 | Free | Singapore (current `render.yaml`) | `/health/ready` | Disabled |
+| `electrohub-ai` | `.` | Docker | Free | Singapore (current `render.yaml`) | `/health` | Disabled |
 
-The API build sequence in `render.yaml` installs root workspaces, generates Prisma, builds the frontend workspace, and builds the backend workspace. The Express server remains authoritative for `/api`, `/socket.io`, authentication, commerce, payment mutation, and Stripe webhooks.
+The API build sequence in `render.yaml` installs root workspaces, generates Prisma, and builds the backend workspace. Vercel owns the frontend build. The Express server remains authoritative for `/api`, `/socket.io`, authentication, commerce, payment mutation, and Stripe webhooks.
 
 ## Split-origin runtime configuration
 
-Set `FRONTEND_URL` to the exact canonical Vercel HTTPS origin. Set `CORS_ALLOWED_ORIGINS` only to additional exact approved origins, comma-separated. It must not contain wildcard Vercel hosts.
+Set `FRONTEND_URL` to `https://electrohub-commerce.vercel.app`. Set `CORS_ALLOWED_ORIGINS` to that exact origin (and add another only for a separately approved browser frontend). It must not contain wildcard Vercel hosts, the API host, or the AI host. The credentialed Express CORS policy and Socket.IO origin checks use the configured frontend origin.
 
-REST requests use `VITE_API_BASE_URL + /api/...`. Socket.IO uses `VITE_SOCKET_URL` or `VITE_API_BASE_URL`, namespace `/delivery`, and path `/socket.io`. Cross-origin production cookies use Secure and SameSite=None from the backend.
+REST requests use same-origin `/api/...` through Vercel. Socket.IO uses `VITE_SOCKET_URL` directly. No Socket.IO proxy is present in `vercel.json`; do not infer WebSocket support from the REST rewrite. Browser verification against deployed Vercel/Render hosts remains required.
+
+The exact Stripe webhook is `https://electrohub-api-0ub1.onrender.com/api/webhooks/stripe`. The Express backend owns this path. It parses raw `application/json` bytes (256 KiB limit) before JSON middleware, verifies `Stripe-Signature` with runtime `STRIPE_WEBHOOK_SECRET`, and atomically persists event identity before acknowledging; duplicate event IDs are idempotent. Configure only the required events listed in [production domain alignment](PRODUCTION_DOMAIN_ALIGNMENT.md). No Stripe Dashboard endpoint or signing secret has been verified from this repository.
 
 ## OAuth
 
@@ -74,7 +76,7 @@ Google: `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET`, `GOOGLE_REDIRECT_URI`.
 
 Stripe: `STRIPE_SECRET_KEY`, `STRIPE_WEBHOOK_SECRET`, `PAYMENT_SHARED_MUTATIONS_APPROVED=false` until independently approved.
 
-Email: `BREVO_API_KEY`, `BREVO_SENDER_EMAIL`, `BREVO_SENDER_NAME`; keep enqueue, dispatch, send mode, and real-recipient actions disabled.
+Email: `BREVO_API_KEY`, `BREVO_SENDER_EMAIL`, `BREVO_SENDER_NAME`; the Render Blueprint defaults enqueue, dispatch, and send mode to disabled.
 
 Storage: `SUPABASE_URL`, `SUPABASE_PROJECT_REF`, `SUPABASE_SECRET_KEY`, `PRODUCT_MEDIA_BUCKET`.
 
@@ -82,7 +84,7 @@ AI: `AI_SERVICE_URL`, `AI_SERVICE_API_KEY`, `AI_SERVICE_ENVIRONMENT`, `AI_SERVIC
 
 WebAuthn: set `WEBAUTHN_RP_ID=electrohub-commerce.vercel.app`, `WEBAUTHN_ORIGIN=https://electrohub-commerce.vercel.app`, and `WEBAUTHN_RP_NAME=ElectroHub`. The RP ID is the frontend hostname (a valid domain suffix of the exact HTTPS origin); registration and authentication share this configuration.
 
-Frontend build copies for the existing backend build: `VITE_API_BASE_URL`, `VITE_SOCKET_URL`, `VITE_STRIPE_PUBLISHABLE_KEY`, `VITE_IMAGE_SEARCH_ENABLED=false`.
+Frontend build settings belong to the Vercel project, not the Render API service: `VITE_API_BASE_URL` (empty), `VITE_SOCKET_URL` (Render API origin), `VITE_STRIPE_PUBLISHABLE_KEY`, and `VITE_IMAGE_SEARCH_ENABLED=false` unless image search is separately approved.
 
 ## AI environment
 
