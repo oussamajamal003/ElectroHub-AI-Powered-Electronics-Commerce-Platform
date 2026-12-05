@@ -302,13 +302,13 @@ export function CustomerHeader({ cartCount: countOverride, wishlistCount: wishli
                           </Link>
                         </DropdownMenuItem>
                         <DropdownMenuItem asChild>
+                          <ThemeToggle className={styles.smallMobileThemeToggle} iconSize={15} showModeLabel />
+                        </DropdownMenuItem>
+                        <DropdownMenuItem asChild>
                           <Link to="/orders" className={styles.dropdownLink}>
                             <Package size={15} aria-hidden="true" />
                             <span>My Orders</span>
                           </Link>
-                        </DropdownMenuItem>
-                        <DropdownMenuItem asChild>
-                          <ThemeToggle className={styles.smallMobileThemeToggle} iconSize={15} showModeLabel />
                         </DropdownMenuItem>
                           </>
                         )}

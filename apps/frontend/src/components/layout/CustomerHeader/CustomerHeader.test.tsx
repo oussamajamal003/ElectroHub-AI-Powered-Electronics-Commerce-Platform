@@ -526,7 +526,7 @@ describe('CustomerHeader', () => {
     expect(screen.queryByRole('menuitem', { name: 'Admin Console' })).not.toBeInTheDocument();
   });
 
-  it('places the small-mobile theme toggle after My Orders and switches both themes', async () => {
+  it('places the small-mobile theme toggle above My Orders and switches both themes', async () => {
     session('CUSTOMER');
     window.localStorage.setItem('electrohub:theme:customer', 'light');
     document.documentElement.setAttribute('data-theme', 'light');
@@ -537,7 +537,7 @@ describe('CustomerHeader', () => {
     fireEvent.keyDown(trigger, { key: 'Enter' });
     const orders = await screen.findByRole('menuitem', { name: 'My Orders' });
     const darkMode = await screen.findByRole('menuitem', { name: 'Switch to dark mode' });
-    expect(orders.compareDocumentPosition(darkMode) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(darkMode.compareDocumentPosition(orders) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
     expect(darkMode).toHaveTextContent('Dark Mode');
     expect(darkMode.querySelector('svg')).toHaveClass('lucide-moon');
     expect(darkMode.querySelector('svg')).toHaveAttribute('width', '15');
