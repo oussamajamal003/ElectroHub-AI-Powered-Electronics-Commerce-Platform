@@ -73,7 +73,7 @@ describe('Environment loading', () => {
     }
     expect(() => validateEnvironment({ ...source, FRONTEND_URL: undefined })).toThrow(/FRONTEND_URL/);
     expect(() => validateEnvironment({ ...source, COMMERCE_EMAIL_ORIGIN: 'https://localhost' })).toThrow(/COMMERCE_EMAIL_ORIGIN/);
-    expect(() => validateEnvironment({ ...source, COMMERCE_EMAIL_ORIGIN: 'https://electrohub-mail.ondigitalocean.app' })).not.toThrow();
+    expect(() => validateEnvironment({ ...source, COMMERCE_EMAIL_ORIGIN: 'https://electrohub-mail.ondigitalocean.app' })).toThrow(/COMMERCE_EMAIL_ORIGIN/);
   });
 
   it('keeps production Google OAuth callback on the configured same origin and verified path', () => {
@@ -165,8 +165,8 @@ function validProductionEnvironment(): NodeJS.ProcessEnv {
     NODE_ENV: 'production',
     DATABASE_URL: 'postgresql://runtime:placeholder@prod-db.invalid:5432/electrohub?sslmode=require',
     DIRECT_URL: 'postgresql://migration:placeholder@prod-db.invalid:5432/electrohub?sslmode=require',
-    FRONTEND_URL: 'https://electrohub-store.ondigitalocean.app',
-    COMMERCE_EMAIL_ORIGIN: 'https://electrohub-store.ondigitalocean.app',
+    FRONTEND_URL: 'https://electrohub-commerce.vercel.app',
+    COMMERCE_EMAIL_ORIGIN: 'https://electrohub-commerce.vercel.app',
     BREVO_API_KEY: 'xkeysib-7F2mQ4!vK9pL3zA6R1nX8cD5+G0h',
     BREVO_SENDER_EMAIL: 'sender@example.invalid',
     OTP_HASH_SECRET: 'R7m$4Qx!9Vn#2Pk@6Dz^1Hb&8Lf+3Cs5Wn9P',
