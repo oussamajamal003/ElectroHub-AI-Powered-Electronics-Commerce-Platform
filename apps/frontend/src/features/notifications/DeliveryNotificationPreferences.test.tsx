@@ -63,10 +63,17 @@ describe('Delivery notification preferences', () => {
 
   it('distinguishes server push configuration from a granted browser with no account subscription', async () => {
     permission('granted');
-    mocks.pushStatus.mockResolvedValue({ available: false, enabled: false });
+    mocks.pushStatus.mockResolvedValue({ available: false, enabled: false, availability: 'misconfigured',
+      configurationIssues: ['WEB_PUSH_VAPID_PUBLIC_KEY', 'WEB_PUSH_VAPID_PRIVATE_KEY'] });
     render(<DeliveryNotificationPreferences userId="customer" />);
     expect(await screen.findByText('Setup unavailable', { exact: true })).toBeVisible();
     expect(screen.getByText(/Server notification setup is unavailable/)).toBeVisible();
+    expect(screen.getByText(/Backend setup needs: WEB_PUSH_VAPID_PUBLIC_KEY, WEB_PUSH_VAPID_PRIVATE_KEY/)).toBeVisible();
+    mocks.enablePush.mockRejectedValue(new mocks.PushSetupError('server_configuration',
+      'The server notification setup is incomplete. Check the backend settings: WEB_PUSH_VAPID_PUBLIC_KEY, WEB_PUSH_VAPID_PRIVATE_KEY.'));
+    fireEvent.click(screen.getByRole('button', { name: 'Retry notifications setup' }));
+    expect(await screen.findByRole('alert')).toHaveTextContent('WEB_PUSH_VAPID_PUBLIC_KEY, WEB_PUSH_VAPID_PRIVATE_KEY');
+    mocks.enablePush.mockClear();
     expect(screen.getByText(/Order emails are sent separately/)).toBeVisible();
     expect(screen.getByRole('button', { name: 'Retry notifications setup' })).toBeEnabled();
 
@@ -81,6 +88,18 @@ describe('Delivery notification preferences', () => {
     await waitFor(() => expect(screen.getByRole('button', { name: 'Finish notification setup' })).toBeEnabled());
     expect(screen.getByText(/Browser permission is granted; device setup is still required/)).toBeVisible();
     expect(mocks.enablePush).not.toHaveBeenCalled();
+  });
+
+  it('distinguishes a valid but operator-disabled push service from a missing subscription', async () => {
+    permission('granted');
+    mocks.pushStatus.mockResolvedValue({ available: false, enabled: false, availability: 'disabled',
+      configurationIssues: ['CUSTOMER_PUSH_ENABLED'] });
+    render(<DeliveryNotificationPreferences userId="customer" />);
+
+    expect(await screen.findByText('Paused', { exact: true })).toBeVisible();
+    expect(screen.getByText('Delivery notifications are currently turned off by the service operator.')).toBeVisible();
+    expect(screen.queryByRole('button', { name: 'Enable delivery notifications' })).not.toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Check again' })).toBeEnabled();
   });
 
   it('shows setup required when browser permission and server configuration are ready but no subscription is linked', async () => {

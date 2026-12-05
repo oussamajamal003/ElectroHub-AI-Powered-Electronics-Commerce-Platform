@@ -139,6 +139,14 @@ Payment Confirmation
 
 The API key must remain server-side.
 
+## 8.1 Customer delivery push (Web Push)
+
+The authenticated customer notification setup endpoint exposes only `WEB_PUSH_VAPID_PUBLIC_KEY`; the private key must stay in the backend runtime environment. Configure `CUSTOMER_PUSH_ENABLED=true`, a matching VAPID public/private pair, `WEB_PUSH_VAPID_SUBJECT` (a valid `mailto:` or HTTPS contact URI), and the trusted storefront origin in `COMMERCE_EMAIL_ORIGIN` (or `FRONTEND_URL`). The API logs only the names of missing or invalid settings, never their values.
+
+Generate a VAPID pair once, store it in the production secret manager, and keep it stable across redeployments. Rotating the pair requires customers' browsers to resubscribe. Do not set these values in `VITE_*` variables. The production Render Blueprint keeps push disabled until an operator sets the backend secrets and explicitly enables it.
+
+The existing `npm run email:worker --workspace=@electrohub/backend` process also drains the customer push outbox. It must run against the same production database and VAPID environment, with `CUSTOMER_PUSH_APPROVED_TARGET` exactly matching the verified production target identity from `notifications:doctor`. The notification event is recorded transactionally with the legitimate `OUT_FOR_DELIVERY` transition; provider dispatch occurs later, outside that transaction. Verify that a persistent production worker is actually deployed and healthy—an API-only deployment does not send queued pushes.
+
 ---
 
 # 9. Supabase Storage Variables

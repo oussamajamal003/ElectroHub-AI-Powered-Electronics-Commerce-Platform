@@ -39,7 +39,7 @@ logger.info('Server starting', { operation: 'server.starting' });
   const push = pushConfig();
   logger[push.enabled ? 'info' : 'warn']('Customer push configuration resolved', {
     event: 'customer_push.configuration_resolved', enabled: push.enabled, configured: push.configured,
-    availability: push.availability,
+    availability: push.availability, configurationIssues: push.configurationIssues,
   });
 }
 
