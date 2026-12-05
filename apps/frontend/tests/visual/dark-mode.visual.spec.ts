@@ -117,6 +117,36 @@ function trackConsoleErrors(page: Page) {
 // ─── Theme switching, persistence and the header toggles ─────────────────────────────────────────
 
 test.describe('theme preference and header toggles', () => {
+  test('moves the theme toggle into the profile menu only on small mobile', async ({ page }) => {
+    await installDarkModeApi(page, { customer: true });
+    await page.setViewportSize({ width: 390, height: 844 });
+    await page.goto('/products');
+    await expect(page.getByRole('heading', { name: 'All Products' })).toBeVisible();
+
+    const banner = page.getByRole('banner');
+    await expect(banner.getByRole('button', { name: 'Switch to dark mode' })).toBeHidden();
+    const profile = page.getByRole('button', { name: 'Account menu for Dana Dark' });
+    await profile.click();
+    const darkMode = page.getByRole('menuitem', { name: 'Switch to dark mode' });
+    await expect(darkMode).toBeVisible();
+    await darkMode.click();
+    await expect.poll(() => appliedTheme(page)).toBe('dark');
+
+    await profile.click();
+    const lightMode = page.getByRole('menuitem', { name: 'Switch to light mode' });
+    await expect(lightMode).toBeVisible();
+    await lightMode.click();
+    await expect.poll(() => appliedTheme(page)).toBe('light');
+
+    for (const width of [768, 1024]) {
+      await page.setViewportSize({ width, height: 844 });
+      await expect(banner.getByRole('button', { name: 'Switch to dark mode' })).toBeVisible();
+      await profile.click();
+      await expect(page.getByRole('menuitem', { name: 'Switch to dark mode' })).toHaveCount(0);
+      await page.keyboard.press('Escape');
+    }
+  });
+
   test('customer header toggle switches instantly, survives navigation, reload and the storefront ↔ admin transition', async ({ page }) => {
     const errors = trackConsoleErrors(page);
     await installDarkModeApi(page, { customer: true, admin: true });

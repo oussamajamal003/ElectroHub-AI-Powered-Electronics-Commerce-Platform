@@ -272,6 +272,14 @@
   }
 }
 
+.smallMobileThemeToggle {
+  display: none;
+}
+
+.smallMobileThemeToggle span {
+  margin-left: $spacing-2;
+}
+
 // Discovery Console trigger — an icon button that widens into a search pill with its shortcut on wide screens.
 .searchTriggerLabel,
 .searchTriggerKey {
@@ -660,6 +668,22 @@
 // ─────────────────────────────────────────────────────────────
 
 @media (max-width: 420px) {
+  .headerThemeToggle {
+    display: none;
+  }
+
+  .smallMobileThemeToggle {
+    display: flex;
+    width: 100%;
+    height: auto;
+    justify-content: flex-start;
+    border: 0;
+    padding: 0;
+    color: inherit;
+    font: inherit;
+    text-align: left;
+  }
+
   .logoText {
     font-size: 18px;
   }
