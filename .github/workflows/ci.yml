@@ -25,6 +25,7 @@ jobs:
   frontend-typecheck:
     name: Frontend / Typecheck
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     steps:
       - uses: actions/checkout@v4
         with:
@@ -42,6 +43,7 @@ jobs:
   frontend-lint:
     name: Frontend / Lint
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     steps:
       - uses: actions/checkout@v4
         with:
@@ -77,6 +79,7 @@ jobs:
   frontend-build:
     name: Frontend / Build
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4
         with:
@@ -92,6 +95,8 @@ jobs:
         run: npm run build --workspace=@electrohub/frontend
       - name: Production JavaScript budget
         run: node scripts/frontend-budget.mjs
+      - name: Validate Vercel & Render deployment config
+        run: node scripts/verify-ci-config.mjs
 
   backend-typecheck:
     name: Backend / Typecheck
@@ -254,6 +259,7 @@ jobs:
   workflow-policy:
     name: Workflow / Migration Safety Policy
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     steps:
       - uses: actions/checkout@v4
         with:
@@ -630,6 +636,7 @@ jobs:
     if: ${{ always() }}
     needs: [frontend-lint, frontend-typecheck, frontend-test, frontend-build, backend-lint, backend-typecheck, backend-test, backend-build, workflow-policy, release-e2e, branding-e2e, ai, ai-docker, application-docker, payment-postgres]
     runs-on: ubuntu-latest
+    timeout-minutes: 5
     steps:
       - name: Require every validation job to succeed
         env:
