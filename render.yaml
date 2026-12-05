@@ -24,7 +24,7 @@ services:
       - key: COMMERCE_EMAIL_ORIGIN
         value: https://electrohub-commerce.vercel.app
       - key: CUSTOMER_PUSH_ENABLED
-        value: false
+        sync: false
       - key: WEB_PUSH_VAPID_PUBLIC_KEY
         sync: false
       - key: WEB_PUSH_VAPID_PRIVATE_KEY
@@ -32,7 +32,7 @@ services:
       - key: WEB_PUSH_VAPID_SUBJECT
         value: https://electrohub-commerce.vercel.app
       - key: CUSTOMER_PUSH_APPROVED_TARGET
-        sync: false
+        value: supabase:yepfgjehdstlxbpespun/postgres
       - key: DATABASE_URL
         sync: false
       - key: DIRECT_URL
