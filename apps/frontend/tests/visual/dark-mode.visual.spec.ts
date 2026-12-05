@@ -119,7 +119,7 @@ function trackConsoleErrors(page: Page) {
 test.describe('theme preference and header toggles', () => {
   test('moves the theme toggle into the profile menu only on small mobile', async ({ page }) => {
     await installDarkModeApi(page, { customer: true });
-    await page.setViewportSize({ width: 390, height: 844 });
+    await page.setViewportSize({ width: 440, height: 956 });
     await page.goto('/products');
     await expect(page.getByRole('heading', { name: 'All Products' })).toBeVisible();
 
@@ -295,21 +295,31 @@ test.describe('theme preference and header toggles', () => {
 // ─── Responsive placement and layout stability ───────────────────────────────────────────────────
 
 test.describe('responsive header placement', () => {
-  for (const width of [320, 390, 768, 1024, 1440, 1920]) {
-    test(`${width}px: toggle visible in both headers, no overflow and no theme-induced layout shift`, async ({ page }) => {
+  for (const width of [320, 390, 440, 768, 1024, 1440, 1920]) {
+    test(`${width}px: theme toggle placement, no overflow and no theme-induced layout shift`, async ({ page }) => {
       await page.setViewportSize({ width, height: 900 });
       for (const route of ['/products', '/admin/orders']) {
         await open(page, route, 'light');
         const header = route.startsWith('/admin') ? page.locator('[data-admin-header]') : page.getByRole('banner');
         const toggle = header.locator('[data-theme-toggle]');
-        await expect(toggle).toBeVisible();
-        const box = (await toggle.boundingBox())!;
-        expect(box.x).toBeGreaterThanOrEqual(0);
-        expect(box.x + box.width).toBeLessThanOrEqual(width);
-        expect(box.width).toBeGreaterThanOrEqual(width <= 820 && !route.startsWith('/admin') ? 32 : 40);
+        const mobileCustomer = width <= 480 && !route.startsWith('/admin');
+        if (mobileCustomer) {
+          await expect(toggle).toBeHidden();
+        } else {
+          await expect(toggle).toBeVisible();
+          const box = (await toggle.boundingBox())!;
+          expect(box.x).toBeGreaterThanOrEqual(0);
+          expect(box.x + box.width).toBeLessThanOrEqual(width);
+          expect(box.width).toBeGreaterThanOrEqual(width <= 820 && !route.startsWith('/admin') ? 32 : 40);
+        }
         const lightLayout = await header.evaluate(element => Array.from(element.querySelectorAll('a, button')).map(node => node.getBoundingClientRect())
           .map(rect => `${Math.round(rect.x)},${Math.round(rect.y)},${Math.round(rect.width)},${Math.round(rect.height)}`));
-        await toggle.click();
+        if (mobileCustomer) {
+          await header.getByRole('button', { name: 'Account menu for Dana Dark' }).click();
+          await page.getByRole('menuitem', { name: 'Switch to dark mode' }).click();
+        } else {
+          await toggle.click();
+        }
         expect(await appliedTheme(page)).toBe('dark');
         const darkLayout = await header.evaluate(element => Array.from(element.querySelectorAll('a, button')).map(node => node.getBoundingClientRect())
           .map(rect => `${Math.round(rect.x)},${Math.round(rect.y)},${Math.round(rect.width)},${Math.round(rect.height)}`));

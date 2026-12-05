@@ -664,10 +664,10 @@
 }
 
 // ─────────────────────────────────────────────────────────────
-// SMALL MOBILE (≤ 420px): keep the full shopper header inside narrow phone viewports such as 390px.
+// SMALL MOBILE THEME PLACEMENT (≤ 480px)
 // ─────────────────────────────────────────────────────────────
 
-@media (max-width: 420px) {
+@media (max-width: 480px) {
   .headerThemeToggle {
     display: none;
   }
@@ -683,7 +683,13 @@
     font: inherit;
     text-align: left;
   }
+}
 
+// ─────────────────────────────────────────────────────────────
+// NARROW MOBILE (≤ 420px): keep the full shopper header compact.
+// ─────────────────────────────────────────────────────────────
+
+@media (max-width: 420px) {
   .logoText {
     font-size: 18px;
   }
@@ -709,7 +715,7 @@
   }
 }
 
-// ≤ 360px (320px phones, or ~400%+ browser zoom): the signed-in header carries bell, search, theme, cart, wishlist and avatar.
+// ≤ 360px (320px phones, or ~400%+ browser zoom): compact sizing keeps the signed-in header controls reachable.
 // Slightly smaller avatar and logo keep every control reachable without horizontal page scroll (Task 06.2).
 @media (max-width: 360px) {
   .brandLogo > span:last-child { font-size: 17px; }
