@@ -497,6 +497,167 @@ export class OtpService {
     }, { timeout: 15000 });
     return verified ? 'VERIFIED' : this.getChallengeFailureOutcome(challengeId);
   }
+
+  async createPendingRegistrationChallenge(
+    email: string,
+    passwordHash: string,
+    firstName: string,
+    lastName: string,
+  ): Promise<{ id: string; email: string; code: string; expiresAt: Date }> {
+    const code = this.generateCode();
+    const codeHash = this.hashCode(code);
+    const now = new Date();
+    const expiresAt = new Date(now.getTime() + OTP_CONFIG.TTL_MS);
+
+    const pending = await prisma.pendingRegistration.upsert({
+      where: { email },
+      update: {
+        passwordHash,
+        firstName,
+        lastName,
+        codeHash,
+        expiresAt,
+        attempts: 0,
+        maxAttempts: OTP_CONFIG.MAX_ATTEMPTS,
+        resendCount: 0,
+        lastSentAt: now,
+        consumedAt: null,
+        lockedAt: null,
+      },
+      create: {
+        email,
+        passwordHash,
+        firstName,
+        lastName,
+        codeHash,
+        expiresAt,
+        attempts: 0,
+        maxAttempts: OTP_CONFIG.MAX_ATTEMPTS,
+        resendCount: 0,
+        lastSentAt: now,
+      },
+    });
+
+    return { id: pending.id, email: pending.email, code, expiresAt: pending.expiresAt };
+  }
+
+  async verifyPendingRegistrationOtp(
+    email: string,
+    code: string,
+  ): Promise<{ outcome: OtpVerificationOutcome; userId?: string }> {
+    const pending = await prisma.pendingRegistration.findUnique({ where: { email } });
+    if (!pending) return { outcome: 'OTP_INVALID' };
+
+    if (pending.consumedAt) return { outcome: 'OTP_CONSUMED' };
+    if (pending.lockedAt || pending.attempts >= pending.maxAttempts) return { outcome: 'OTP_ATTEMPTS_EXHAUSTED' };
+    if (pending.expiresAt <= new Date()) return { outcome: 'OTP_EXPIRED' };
+
+    if (!this.compareCodeHash(code, pending.codeHash)) {
+      const nextAttempts = pending.attempts + 1;
+      const lockedAt = nextAttempts >= pending.maxAttempts ? new Date() : null;
+      await prisma.pendingRegistration.updateMany({
+        where: { id: pending.id, consumedAt: null, lockedAt: null },
+        data: { attempts: { increment: 1 }, ...(lockedAt ? { lockedAt } : {}) },
+      });
+      return { outcome: lockedAt ? 'OTP_ATTEMPTS_EXHAUSTED' : 'OTP_INCORRECT' };
+    }
+
+    const now = new Date();
+    const createdUserId = await prisma.$transaction(async (transaction) => {
+      const consumed = await transaction.pendingRegistration.updateMany({
+        where: {
+          id: pending.id,
+          codeHash: pending.codeHash,
+          consumedAt: null,
+          lockedAt: null,
+          expiresAt: { gt: now },
+          attempts: { lt: pending.maxAttempts },
+        },
+        data: { consumedAt: now },
+      });
+      if (consumed.count !== 1) return null;
+
+      const existingUser = await transaction.user.findUnique({ where: { email: pending.email } });
+      if (existingUser) return null;
+
+      const customerRole = await transaction.role.findUnique({ where: { name: 'CUSTOMER' } });
+      if (!customerRole) {
+        throw new Error('CUSTOMER role not found');
+      }
+
+      const user = await transaction.user.create({
+        data: {
+          email: pending.email,
+          passwordHash: pending.passwordHash,
+          firstName: pending.firstName,
+          lastName: pending.lastName,
+          roleId: customerRole.id,
+          isActive: true,
+          emailVerifiedAt: now,
+        },
+      });
+      await transaction.securityEvent.create({
+        data: { userId: user.id, type: SecurityEventType.EMAIL_VERIFIED },
+      });
+      return user.id;
+    }, { timeout: 15000 });
+
+    if (!createdUserId) {
+      return { outcome: 'OTP_INVALID' };
+    }
+    try {
+      await enqueueCustomerWelcome(prisma, createdUserId, now);
+    } catch (error) {
+      logger.warn('Optional customer welcome email enqueue failed', {
+        userId: createdUserId,
+        error: error instanceof Error ? error.message : String(error),
+      });
+    }
+    return { outcome: 'VERIFIED', userId: createdUserId };
+  }
+
+  async resendPendingRegistrationOtp(
+    email: string,
+  ): Promise<{ found: boolean; resendAvailableAt?: Date; delivered?: boolean }> {
+    const pending = await prisma.pendingRegistration.findUnique({ where: { email } });
+    if (!pending || pending.consumedAt) return { found: false };
+
+    const now = new Date();
+    if (pending.lastSentAt) {
+      const elapsedSeconds = (now.getTime() - pending.lastSentAt.getTime()) / 1000;
+      if (elapsedSeconds < OTP_CONFIG.RESEND_COOLDOWN_SECONDS) {
+        const retryAt = new Date(pending.lastSentAt.getTime() + OTP_CONFIG.RESEND_COOLDOWN_SECONDS * 1000);
+        return { found: true, resendAvailableAt: retryAt, delivered: true };
+      }
+    }
+
+    const newCode = this.generateCode();
+    const newCodeHash = this.hashCode(newCode);
+    const expiresAt = new Date(now.getTime() + OTP_CONFIG.TTL_MS);
+
+    await prisma.pendingRegistration.update({
+      where: { id: pending.id },
+      data: {
+        codeHash: newCodeHash,
+        expiresAt,
+        attempts: 0,
+        lockedAt: null,
+        resendCount: { increment: 1 },
+        lastSentAt: now,
+      },
+    });
+
+    const delivered = await emailService.sendAccountVerificationOtp(pending.email, newCode);
+    if (!delivered) {
+      throw new OtpDeliveryError();
+    }
+
+    return {
+      found: true,
+      resendAvailableAt: new Date(now.getTime() + OTP_CONFIG.RESEND_COOLDOWN_SECONDS * 1000),
+      delivered: true,
+    };
+  }
 }
 
 export const otpService = new OtpService();

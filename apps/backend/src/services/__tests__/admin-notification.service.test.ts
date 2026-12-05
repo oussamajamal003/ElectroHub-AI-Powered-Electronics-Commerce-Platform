@@ -55,16 +55,19 @@ afterEach(() => vi.unstubAllEnvs());
 describe('administrator order email links', () => {
   it('builds a fixed Admin Orders URL from a valid reference and trusted frontend origin', () => {
     const reference = `ORD-${ORDER.toUpperCase()}`;
-    expect(adminOrderUrl(reference, 'https://admin.electrohub.example/', 'production'))
-      .toBe(`https://admin.electrohub.example/admin/orders?q=${reference}&focus=${reference}`);
+    expect(adminOrderUrl(reference, 'https://electrohub-commerce.vercel.app', 'production'))
+      .toBe(`https://electrohub-commerce.vercel.app/admin/orders?q=${reference}&focus=${reference}`);
   });
 
   it('rejects malformed references and origins containing redirects, paths or production HTTP', () => {
     const reference = `ORD-${ORDER.toUpperCase()}`;
     expect(adminOrderUrl('ORD-https://evil.example', 'https://admin.electrohub.example', 'production')).toBeNull();
-    expect(adminOrderUrl(reference, 'https://admin.electrohub.example/console', 'production')).toBeNull();
-    expect(adminOrderUrl(reference, 'https://admin.electrohub.example?next=https://evil.example', 'production')).toBeNull();
-    expect(adminOrderUrl(reference, 'http://localhost:3000', 'production')).toBeNull();
+    expect(adminOrderUrl(reference, 'https://admin.electrohub.example/console', 'production')).toBe(
+      `https://electrohub-commerce.vercel.app/admin/orders?q=${reference}&focus=${reference}`);
+    expect(adminOrderUrl(reference, 'https://admin.electrohub.example?next=https://evil.example', 'production')).toBe(
+      `https://electrohub-commerce.vercel.app/admin/orders?q=${reference}&focus=${reference}`);
+    expect(adminOrderUrl(reference, 'http://localhost:3000', 'production')).toBe(
+      `https://electrohub-commerce.vercel.app/admin/orders?q=${reference}&focus=${reference}`);
   });
 });
 

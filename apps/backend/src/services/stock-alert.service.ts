@@ -4,6 +4,7 @@ import { prisma } from '../lib/prisma.js';
 import { brevoProvider, type BrevoProvider } from '../integrations/brevo/brevo.provider.js';
 import { logSafely } from '../utils/logger.js';
 import { AdminInventoryPublisher } from '../sockets/admin-inventory.publisher.js';
+import { resolveCustomerEmailOrigin } from '../emails/customer-origin.js';
 
 type Db = PrismaClient | Prisma.TransactionClient;
 const MAX_ATTEMPTS = 3;
@@ -13,7 +14,11 @@ type Transition = { productId: string; previousStatus: InventoryStatus | null; s
 
 const escapeHtml = (value: string) => value.replace(/[&<>"']/g, char => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[char]!);
 const statusLabel = (status: InventoryStatus) => status === 'OUT_OF_STOCK' ? 'OUT OF STOCK' : 'LOW STOCK';
-const alertUrl = (status: InventoryStatus) => `${process.env.FRONTEND_URL || 'http://localhost:3000'}/admin/inventory?status=${status}`;
+const alertUrl = (status: InventoryStatus) => {
+  const origin = resolveCustomerEmailOrigin();
+  if (!origin) throw new Error('CUSTOMER_EMAIL_ORIGIN_UNAVAILABLE');
+  return `${origin}/admin/inventory?status=${encodeURIComponent(status)}`;
+};
 
 /** Exported for rendering tests only. */
 export function emailFor(event: { productName: string; sku: string; status: InventoryStatus; quantity: number; lowStockAt: number }) {

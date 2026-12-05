@@ -57,10 +57,8 @@ describe.skipIf(!enabled).sequential('customer notifications: disposable Postgre
     const auth = new AuthService(); const email = `rejoin-${randomUUID()}@example.invalid`;
     const create = async () => {
       await auth.registerCustomer(email, 'Synthetic-password-123!', 'Rejoin', 'Customer');
-      const user = await db.user.findUniqueOrThrow({ where: { email } });
-      const challenge = await db.otpChallenge.findFirstOrThrow({ where: { userId: user.id } });
-      expect(await otpService.verifyEmailOtpWithOutcome(challenge.id, capture.mock.calls.at(-1)![1])).toBe('VERIFIED');
-      return user;
+      await auth.verifyRegistrationOtp(email, capture.mock.calls.at(-1)![1]);
+      return await db.user.findUniqueOrThrow({ where: { email } });
     };
     const first = await create();
     const original = (await events(first.id))[0]!;
@@ -86,11 +84,10 @@ describe.skipIf(!enabled).sequential('customer notifications: disposable Postgre
     const auth = new AuthService(); const email = `register-${randomUUID()}@example.invalid`;
     const result = await auth.registerCustomer(email, 'Synthetic-password-123!', 'New', 'Customer');
     expect(result.requiresVerification).toBe(true);
-    const user = await db.user.findUniqueOrThrow({ where: { email } });
-    expect(await events(user.id)).toHaveLength(0);
+    expect(await db.user.findUnique({ where: { email } })).toBeNull();
     const code = capture.mock.calls[0]![1];
-    const challenge = await db.otpChallenge.findFirstOrThrow({ where: { userId: user.id } });
-    expect(await otpService.verifyEmailOtpWithOutcome(challenge.id, code)).toBe('VERIFIED');
+    await auth.verifyRegistrationOtp(email, code);
+    const user = await db.user.findUniqueOrThrow({ where: { email } });
     await expect(auth.registerCustomer(email, 'Synthetic-password-123!', 'New', 'Customer')).rejects.toThrow();
     expect(await events(user.id)).toHaveLength(1);
     await auth.login(email, 'Synthetic-password-123!');

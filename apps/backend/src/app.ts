@@ -1,6 +1,8 @@
 import express from 'express';
 import cors from 'cors';
 import helmet from 'helmet';
+import { existsSync } from 'node:fs';
+import path from 'node:path';
 import cookieParser from 'cookie-parser';
 import swaggerUi from 'swagger-ui-express';
 import { swaggerSpec } from './docs/swagger/index.js';
@@ -9,6 +11,7 @@ import { errorHandler } from './middleware/errorHandler.js';
 import { requestId } from './middleware/requestId.js';
 import { notFoundHandler } from './middleware/notFoundHandler.js';
 import routes from './routes/index.js';
+import healthRoutes from './routes/health.routes.js';
 import { env } from './config/env.js';
 import stripeWebhookRoutes from './routes/stripe-webhook.routes.js';
 
@@ -40,8 +43,12 @@ app.use(requestLogger);
 // Security headers
 app.use(helmet());
 
-// CORS — configured for development; restrict in production. Task 04.7: the Socket.IO gateway uses the same allowlist.
-export const corsOrigin = process.env.FRONTEND_URL || 'http://localhost:3000';
+// CORS — exact frontend origins only. Preview origins must be explicitly enumerated; wildcard Vercel origins are not allowed.
+const corsOrigins = [
+  process.env.FRONTEND_URL || 'http://localhost:3000',
+  ...(process.env.CORS_ALLOWED_ORIGINS || '').split(',').map((origin) => origin.trim()).filter(Boolean),
+];
+export const corsOrigin = [...new Set(corsOrigins)];
 app.use(
   cors({
     origin: corsOrigin,
@@ -72,6 +79,8 @@ if (env.NODE_ENV === 'test') {
   });
 }
 
+// Root-level health probes (e.g. Render healthCheckPath: /health/ready) before /api and notFoundHandler.
+app.use(healthRoutes);
 app.use('/api', routes);
 
 // Swagger UI
@@ -81,6 +90,26 @@ app.use('/api/docs', swaggerUi.serve, swaggerUi.setup(swaggerSpec));
 app.get('/api/openapi.json', (_req, res) => {
   res.json(swaggerSpec);
 });
+
+// Production single-origin frontend. API and Socket.IO routes remain owned by Express.
+if (env.NODE_ENV === 'production') {
+  const frontendDist = [
+    path.resolve(__dirname, '../../frontend/dist'),
+    path.resolve(process.cwd(), 'apps/frontend/dist'),
+    path.resolve(process.cwd(), '../frontend/dist'),
+  ].find((candidate) => existsSync(candidate));
+
+  if (frontendDist) {
+    app.use(express.static(frontendDist, { index: false, fallthrough: true }));
+    app.get('*', (req, res, next) => {
+      if (req.path === '/api' || req.path.startsWith('/api/') || req.path === '/socket.io' || req.path.startsWith('/socket.io/') || req.path.startsWith('/assets/')) {
+        next();
+        return;
+      }
+      res.sendFile(path.join(frontendDist, 'index.html'));
+    });
+  }
+}
 
 // 404 Not Found handler
 app.use(notFoundHandler);

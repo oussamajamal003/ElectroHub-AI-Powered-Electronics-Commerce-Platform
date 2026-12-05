@@ -3,8 +3,8 @@ import { EmailDeliveryStatus, EmailType } from '@prisma/client';
 import { prisma } from '../lib/prisma.js';
 import { brevoProvider, type BrevoProvider } from '../integrations/brevo/brevo.provider.js';
 import { storeSettings } from './store-settings.service.js';
-import { env } from '../config/env.js';
 import { logger } from '../utils/logger.js';
+import { resolveCustomerEmailOrigin } from '../emails/customer-origin.js';
 
 /**
  * Task 05.2 invitation email. The link carries the token in the URL fragment, which browsers never send in requests or referrers.
@@ -13,7 +13,9 @@ import { logger } from '../utils/logger.js';
 const escapeHtml = (value: string) => value.replace(/[&<>"']/g, char => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[char]!);
 
 export function invitationLink(token: string): string {
-  return `${(env.FRONTEND_URL || 'http://localhost:3000').replace(/\/$/, '')}/admin/invite#token=${encodeURIComponent(token)}`;
+  const origin = resolveCustomerEmailOrigin();
+  if (!origin) throw new Error('CUSTOMER_EMAIL_ORIGIN_UNAVAILABLE');
+  return `${origin}/admin/invite#token=${encodeURIComponent(token)}`;
 }
 
 export async function sendAdminInvitationEmail(input: { to: string; token: string; inviterName: string | null; expiresAt: Date },
@@ -50,7 +52,9 @@ ${renderEmailHeader({ storeName })}
 }
 
 export function activationLink(token: string): string {
-  return `${(env.FRONTEND_URL || 'http://localhost:3000').replace(/\/$/, '')}/admin/activate#token=${encodeURIComponent(token)}`;
+  const origin = resolveCustomerEmailOrigin();
+  if (!origin) throw new Error('CUSTOMER_EMAIL_ORIGIN_UNAVAILABLE');
+  return `${origin}/admin/activate#token=${encodeURIComponent(token)}`;
 }
 
 /** Existing-administrator activation email. Same fragment-only link and ledger rules as the invitation email. */
@@ -88,7 +92,9 @@ ${renderEmailHeader({ storeName })}
 }
 
 export function adminLoginLink(): string {
-  return `${(env.FRONTEND_URL || 'http://localhost:3000').replace(/\/$/, '')}/admin/login`;
+  const origin = resolveCustomerEmailOrigin();
+  if (!origin) throw new Error('CUSTOMER_EMAIL_ORIGIN_UNAVAILABLE');
+  return `${origin}/admin/login`;
 }
 
 const OWNER_NOTICES = {

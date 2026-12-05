@@ -14,7 +14,7 @@ vi.mock('../utils/logger.js', () => ({ logSafely: mocks.log }));
 vi.mock('@prisma/client', () => ({ PrismaClient: mocks.client }));
 vi.mock('@prisma/adapter-pg', () => ({ PrismaPg: mocks.adapter }));
 vi.mock('../config/env.js', () => ({ env: mocks.env }));
-vi.mock('node:fs', () => ({ readFileSync: mocks.readFile }));
+vi.mock('node:fs', () => ({ readFileSync: mocks.readFile, existsSync: vi.fn(() => false) }));
 const shared = globalThis as typeof globalThis & { prisma?: unknown };
 const priorCi = process.env.CI;
 beforeEach(() => {

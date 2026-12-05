@@ -214,6 +214,21 @@ describe('payment email scope', () => {
   });
 });
 
+describe('production URL safety', () => {
+  it.each(Object.keys(commerceEmailFixtures) as CommerceEmailFixtureName[])(
+    '%s uses only the canonical Vercel storefront in HTML and text',
+    name => {
+      const productionCtx = { origin: 'https://electrohub-commerce.vercel.app' };
+      const email = renderCommerceEmail(commerceEmailFixtures[name], productionCtx, TEMPLATE_VERSION);
+      for (const value of [email.html, email.text]) {
+        expect(value).not.toMatch(/localhost|127\.0\.0\.1|0\.0\.0\.0|onrender\.com/i);
+        expect(value).not.toMatch(/https?:\/\/[^/\s]*(?:vercel\.app\.evil|onrender\.com)/i);
+      }
+      expect(email.text).toContain('https://electrohub-commerce.vercel.app');
+    },
+  );
+});
+
 describe('static safety', () => {
   const forbidden = ['<script', '<form', '<link', 'background-image', 'display:flex', 'display:grid'];
 

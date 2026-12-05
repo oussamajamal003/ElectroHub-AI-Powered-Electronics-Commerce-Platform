@@ -691,8 +691,8 @@ export function AuthModal({
         </div>
 
         {(mode === 'login' || mode === 'register' || mode === 'googleLink') && (
-          <GoogleAuthButton disabled={isLoading} onBusyChange={setIsLoading} onLinkingChange={linking => setMode(linking ? 'googleLink' : 'login')} onSuccess={async () => {
-            await finishGoogle();
+          <GoogleAuthButton disabled={isLoading} onBusyChange={setIsLoading} onLinkingChange={linking => setMode(linking ? 'googleLink' : 'login')} onSuccess={async correlationId => {
+            await finishGoogle(correlationId);
             onAuthenticated?.();
             onOpenChange(false);
             navigate(from);

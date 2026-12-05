@@ -1,5 +1,6 @@
 import { describe, it, expect, beforeEach, afterEach } from 'vitest';
 import { logger } from '../src/utils/logger.js';
+import { logContext } from '../src/utils/logContext.js';
 import Transport from 'winston-transport';
 
 class TestTransport extends Transport {
@@ -66,5 +67,23 @@ describe('Logger', () => {
     expect(lastLog.message).toBe('User login');
     expect(lastLog.username).toBe('[REDACTED]');
     expect(lastLog).not.toHaveProperty('password');
+  });
+
+  it('keeps a safe flow correlation ID distinct from the HTTP request ID', () => {
+    logContext.run({ requestId: 'backend-request-42' }, () => {
+      logger.info('Correlated diagnostic stage', { correlationId: 'oauth-attempt-42', stage: 'session_restore' });
+    });
+    const lastLog = testTransport.logOutput[testTransport.logOutput.length - 1];
+    expect(lastLog.requestId).toBe('backend-request-42');
+    expect(lastLog.correlationId).toBe('oauth-attempt-42');
+  });
+
+  it('falls back to the request ID when an explicit correlation ID is unsafe', () => {
+    logContext.run({ requestId: 'backend-request-43' }, () => {
+      logger.info('Correlated diagnostic stage', { correlationId: 'contains spaces and secrets' });
+    });
+    const lastLog = testTransport.logOutput[testTransport.logOutput.length - 1];
+    expect(lastLog.requestId).toBe('backend-request-43');
+    expect(lastLog.correlationId).toBe('backend-request-43');
   });
 });

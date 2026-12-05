@@ -52,8 +52,18 @@ describe('Google OAuth ownership and sessions', () => {
   }, 60000);
 
   it('existing identity logs into the same user and null password fails normally', async () => {
-    const result = await service.signIn(identity);
-    expect('user' in result && result.user.email).toBe(email);
+    const correlationId = crypto.randomUUID();
+    const stageLog = vi.spyOn(logger, 'info');
+    const result = await service.signIn(identity, correlationId);
+    if (!('user' in result)) throw new Error('Expected the linked identity to establish a session.');
+    expect(result.user.email).toBe(email);
+    const diagnostics = stageLog.mock.calls.map(([, fields]) => fields).filter(fields => fields?.correlationId === correlationId);
+    expect(diagnostics.map(fields => fields?.stage)).toEqual(expect.arrayContaining([
+      'linked_identity_lookup', 'customer_session_persistence', 'login_audit_persistence',
+    ]));
+    expect(JSON.stringify(diagnostics)).not.toContain(identity.email);
+    expect(JSON.stringify(diagnostics)).not.toContain(identity.sub);
+    expect(JSON.stringify(diagnostics)).not.toContain(result.refreshToken);
     await expect(new AuthService().login(email, password)).rejects.toThrow('Invalid credentials');
   }, 30000);
 
@@ -137,10 +147,10 @@ describe('Google OAuth ownership and sessions', () => {
     // The response also expires the retired shared cookie. supertest's jar keys by name only, so send the issued customer cookie explicitly.
     const issued = (linked.headers['set-cookie'] as unknown as string[]).find(cookie => cookie.startsWith('electrohub_customer_refresh=') && /Path=\/api\/auth\/customer;/.test(cookie));
     expect(issued).toBeTruthy();
-    const refresh = await request(app).post('/api/auth/customer/refresh').set('Cookie', issued!.split(';')[0]).expect(200);
+    const refresh = await request(app).post('/api/auth/customer/refresh').set('Origin', 'http://localhost:3000').set('Cookie', issued!.split(';')[0]).expect(200);
     expect(refresh.body.accessToken).toBeTruthy();
     const rotated = (refresh.headers['set-cookie'] as unknown as string[]).find(cookie => cookie.startsWith('electrohub_customer_refresh=') && /Path=\/api\/auth\/customer;/.test(cookie))!.split(';')[0];
-    await request(app).post('/api/auth/customer/logout').set('Cookie', rotated).expect(200);
-    await request(app).post('/api/auth/customer/refresh').set('Cookie', rotated).expect(401);
+    await request(app).post('/api/auth/customer/logout').set('Origin', 'http://localhost:3000').set('Cookie', rotated).expect(200);
+    await request(app).post('/api/auth/customer/refresh').set('Origin', 'http://localhost:3000').set('Cookie', rotated).expect(401);
   }, 60000);
 });

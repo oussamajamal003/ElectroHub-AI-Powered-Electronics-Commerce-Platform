@@ -58,9 +58,9 @@ describe('safeEmailImageUrl: approved asset origins only', () => {
 });
 
 describe('approved sources come from real configuration only', () => {
-  const base = { NODE_ENV: 'production', COMMERCE_EMAIL_ORIGIN: 'https://shop.example.test' };
+  const base = { NODE_ENV: 'production', COMMERCE_EMAIL_ORIGIN: 'https://electrohub-commerce.vercel.app' };
   it('defaults to the trusted origin host and nothing else', () => {
-    expect(commerceEmailConfig({ ...base }).imageSources).toEqual({ hosts: ['shop.example.test'], cloudinaryCloud: null, allowLoopbackHttp: false });
+    expect(commerceEmailConfig({ ...base }).imageSources).toEqual({ hosts: ['electrohub-commerce.vercel.app'], cloudinaryCloud: null, allowLoopbackHttp: false });
   });
   it('restores the prior configured-cloud rule without exposing Cloudinary credentials', () => {
     const sources = commerceEmailConfig({ ...base, CLOUDINARY_URL: 'cloudinary://111:topsecret@Demo-Cloud' }).imageSources;

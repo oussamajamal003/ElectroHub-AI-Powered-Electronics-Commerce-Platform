@@ -6,7 +6,7 @@ export type PushSetupStage = 'permission' | 'server_check' | 'server_configurati
 export class PushSetupError extends Error {
   constructor(readonly stage: PushSetupStage, message: string) { super(message); this.name = 'PushSetupError'; }
 }
-type PushStatus = { available: boolean; availability?: 'ready' | 'disabled' | 'misconfigured'; publicKey: string | null;
+type PushStatus = { available: boolean; availability?: 'ready' | 'disabled' | 'misconfigured'; configurationIssues?: string[]; publicKey: string | null;
   enabled: boolean; serviceWorkerRegistered: boolean; browserSubscription: boolean };
 let cleanup = Promise.resolve();
 let identityGeneration = 0;
@@ -65,9 +65,12 @@ export async function enablePush(userId: string) {
   const config = await pushStatus(userId);
   await cleanup;
   if (identityGeneration !== generation) throw new Error('Your session or browser subscription changed. Please enable notifications again.');
-  if (!config.available || !config.publicKey) throw new PushSetupError('server_configuration', config.availability === 'disabled'
-    ? 'Delivery notifications are turned off for this environment. Try again later; order emails remain unaffected.'
-    : 'The server notification setup is incomplete. Try again later; order emails remain unaffected.');
+  if (!config.available || !config.publicKey) {
+    const detail = config.configurationIssues?.length ? ` Check the backend settings: ${config.configurationIssues.join(', ')}.` : '';
+    throw new PushSetupError('server_configuration', config.availability === 'disabled'
+      ? 'Delivery notifications are turned off by the service operator. Try again later; order emails remain unaffected.'
+      : `The server notification setup is incomplete.${detail} Order emails remain unaffected.`);
+  }
   let registration: ServiceWorkerRegistration;
   try {
     registration = await navigator.serviceWorker.register('/delivery-push-sw.js', { scope: '/', updateViaCache: 'none' });

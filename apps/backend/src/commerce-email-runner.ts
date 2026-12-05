@@ -12,6 +12,8 @@ import { BrevoProvider } from './integrations/brevo/brevo.provider.js';
 import { renderCommerceEmail } from './emails/commerce/templates.js';
 import { logCommerceEmailRuntime } from './services/commerce-email.runtime.js';
 import { brevoDeliveryEvents, DELIVERY_SYNC_INTERVAL_MS, reconcileDeliveries } from './services/commerce-email.delivery.js';
+import { recordWorkerHealth } from './utils/worker-health.js';
+import { parseCommerceEmailWorkerOptions } from './services/commerce-email-worker-options.js';
 
 /**
  * Task 03.8 dedicated commerce email worker (`npm run email:worker`). Started only explicitly; importing services never starts it.
@@ -19,16 +21,19 @@ import { brevoDeliveryEvents, DELIVERY_SYNC_INTERVAL_MS, reconcileDeliveries } f
  */
 const workerInstanceId = randomUUID();
 const HEARTBEAT_MS = 60_000;
+const workerOptions = parseCommerceEmailWorkerOptions(process.argv.slice(2));
 installFatalLogging();
 const config = commerceEmailConfig();
 const isolation = resolvePaymentIsolation();
 const permission = dispatchPermission(config, { kind: isolation.target, identity: isolation.identity });
 logSafely(permission.allowed ? 'info' : 'error', 'Commerce email worker permission resolved', { event: 'email_worker_permission',
   workerInstanceId, allowed: permission.allowed, reason: permission.reason, identity: permission.identity, sendMode: config.sendMode,
-  allowlistSize: config.allowedRecipients.length, batchSize: config.batchSize, concurrency: config.concurrency });
-const pushAllowed = pushDispatchAllowed({ kind: isolation.target, identity: isolation.identity });
+  allowlistSize: config.allowedRecipients.length, batchSize: config.batchSize, concurrency: config.concurrency,
+  emailOnly: workerOptions.emailOnly, scopedOrderCount: workerOptions.orderIds.length });
+const pushAllowed = !workerOptions.emailOnly && pushDispatchAllowed({ kind: isolation.target, identity: isolation.identity });
 if (!permission.allowed && !pushAllowed) throw new Error(`Commerce email worker refused: ${permission.reason} (${permission.identity}).`);
 const notificationOrderId = process.env.CUSTOMER_NOTIFICATION_ORDER_ID?.trim() || undefined;
+if (notificationOrderId && workerOptions.orderIds.length) throw new Error('Commerce email order scope cannot be combined with delivery notification scope.');
 if (notificationOrderId && (env.NODE_ENV !== 'development' || !/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(notificationOrderId))) {
   throw new Error('Notification order scope is valid only for a development UUID target.');
 }
@@ -39,9 +44,10 @@ const transport: CommerceEmailTransport = !permission.allowed ? { name: 'CAPTURE
   return { name: 'BREVO' as const, send: message => provider.sendTransactionalEmail({ to: message.to, subject: message.subject,
     htmlContent: message.html, textContent: message.text, tags: message.tags }) };
 })();
-const dispatcher = new CommerceEmailDispatcher(prisma, transport, renderCommerceEmail, config, workerInstanceId, Date.now, notificationOrderId);
+const dispatcher = new CommerceEmailDispatcher(prisma, transport, renderCommerceEmail, config, workerInstanceId, Date.now, notificationOrderId, workerOptions.orderIds);
 // Provider delivery outcomes are read back (never resent) only when real Brevo sends happen; capture mode has no provider log.
-const deliverySource = config.sendMode !== 'capture' && env.BREVO_API_KEY ? brevoDeliveryEvents(env.BREVO_API_KEY, config.providerTimeoutMs) : null;
+const deliverySource = !workerOptions.orderIds.length && config.sendMode !== 'capture' && env.BREVO_API_KEY
+  ? brevoDeliveryEvents(env.BREVO_API_KEY, config.providerTimeoutMs) : null;
 let nextDeliverySync = 0;
 const pushDispatcher = pushAllowed ? new CustomerPushDispatcher(prisma, realPushTransport(), notificationOrderId) : null;
 
@@ -53,7 +59,7 @@ process.on('SIGINT', stop);
 // A Node-owned IPC child can drain its current batch on Windows. A parent loss
 // stops new claims; durable leases remain authoritative after forced shutdown.
 if (process.connected) process.on('disconnect', stop);
-const once = process.argv.includes('--once');
+const once = workerOptions.once;
 
 async function main() {
   let ready = false; let failures = 0; let nextHeartbeat = 0;
@@ -75,7 +81,8 @@ async function main() {
           }
           ready = true;
           logSafely('info', 'Commerce email worker ready', { event: 'email_worker_ready', workerInstanceId, sendMode: config.sendMode,
-            dispatchEnabled: config.dispatchEnabled, producerEnabledInThisEnvironment: config.enqueueEnabled, allowlistSize: config.allowedRecipients.length, pushEnabled: Boolean(pushDispatcher) }); }
+            dispatchEnabled: config.dispatchEnabled, producerEnabledInThisEnvironment: config.enqueueEnabled, allowlistSize: config.allowedRecipients.length, pushEnabled: Boolean(pushDispatcher) });
+          await recordWorkerHealth('ready'); }
         const pass = permission.allowed ? await dispatcher.runBatch() : { claimed: 0 };
         drained = pass.claimed >= config.batchSize;
       } catch (error) {
@@ -102,7 +109,7 @@ async function main() {
           // Test-mode exclusion is deliberate, but silent exclusion looked like a stuck queue: name it (count only, never addresses).
           if (health.allowlistExcluded) logSafely('warn', 'Commerce emails held by the allowlist', { event: 'email_allowlist_excluded', workerInstanceId,
             excluded: health.allowlistExcluded, hint: 'recipients outside COMMERCE_EMAIL_ALLOWED_RECIPIENTS are never sent in allowlist mode' });
-        } catch (error) { logSafely('error', 'Commerce email health unavailable', { event: 'email_worker_unavailable', workerInstanceId, reason: 'HEALTH_QUERY_FAILED', error }); }
+        } catch (error) { failedThisPass = true; logSafely('error', 'Commerce email health unavailable', { event: 'email_worker_unavailable', workerInstanceId, reason: 'HEALTH_QUERY_FAILED', error }); }
       }
       if (permission.allowed && ready && deliverySource && Date.now() >= nextDeliverySync) {
         nextDeliverySync = Date.now() + DELIVERY_SYNC_INTERVAL_MS;
@@ -111,6 +118,7 @@ async function main() {
           if (sync.updated || sync.failed) logSafely(sync.failed ? 'warn' : 'info', 'Commerce email delivery outcomes recorded', { event: 'email_delivery_sync', workerInstanceId, ...sync });
         } catch (error) { logSafely('warn', 'Commerce email delivery sync unavailable', { event: 'email_delivery_sync_failed', workerInstanceId, error }); }
       }
+      if (ready) await recordWorkerHealth(failedThisPass ? 'degraded' : 'ready');
       if (once || stopping) break;
       if (drained) continue;
       try { await wait(failures ? Math.min(60_000, 1_000 * 2 ** Math.min(failures, 6)) : config.pollMs, undefined, { signal: shutdown.signal }); }

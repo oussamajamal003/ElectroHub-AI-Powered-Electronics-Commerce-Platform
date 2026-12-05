@@ -42,10 +42,11 @@ export function errorHandler(
   const http = { method: _req.method, route: typeof _req.route?.path === 'string' ? `${_req.baseUrl}${_req.route.path}` : 'unmatched' };
   if (err instanceof AppError) {
     res.locals.errorLogged = true;
-    logSafely('error', 'Application error', {
+    const logLevel = err.statusCode === 404 ? 'info' : 'error';
+    logSafely(logLevel, 'Application error', {
       operation: 'http.handled_error',
       ...http,
-      error: err.diagnosticCause ?? err,
+      error: err.statusCode === 404 ? undefined : (err.diagnosticCause ?? err),
       requestId: _req.id,
       code: err.code,
       statusCode: err.statusCode,

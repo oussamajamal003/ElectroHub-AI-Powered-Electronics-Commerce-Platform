@@ -1,0 +1,65 @@
+name: Production Verification (Vercel + Render)
+
+on:
+  deployment_status:
+  workflow_dispatch:
+    inputs:
+      deployed_commit:
+        description: 'Commit SHA deployed to production (defaults to current SHA)'
+        required: false
+        type: string
+      deployment_source:
+        description: 'Deployment source label (e.g. vercel, render, manual)'
+        required: false
+        default: 'manual'
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  group: verify-production-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  verify-production:
+    name: Verify Production (Vercel + Render)
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    if: >
+      github.event_name == 'workflow_dispatch' ||
+      (github.event_name == 'deployment_status' && github.event.deployment_status.state == 'success')
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          persist-credentials: false
+
+      - name: Setup Node.js
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: '22.19.0'
+
+      - name: Run production smoke tests
+        id: smoke
+        env:
+          VERCEL_URL: https://electrohub-commerce.vercel.app
+          RENDER_URL: https://electrohub-api-0ub1.onrender.com
+          CUSTOMER_SMOKE_EMAIL: ${{ secrets.CUSTOMER_SMOKE_EMAIL }}
+          CUSTOMER_SMOKE_PASSWORD: ${{ secrets.CUSTOMER_SMOKE_PASSWORD }}
+        run: node scripts/verify-production.mjs
+
+      - name: Report verification summary
+        if: always()
+        env:
+          DEPLOYED_SHA: ${{ inputs.deployed_commit || github.event.deployment.sha || github.sha }}
+          DEPLOY_SOURCE: ${{ inputs.deployment_source || github.event.deployment.environment || 'deployment_status' }}
+          SMOKE_OUTCOME: ${{ steps.smoke.outcome }}
+        run: |
+          {
+            echo "### Production Verification Summary"
+            echo "- **Deployed Commit:** \`$DEPLOYED_SHA\`"
+            echo "- **Source:** \`$DEPLOY_SOURCE\`"
+            echo "- **Verification Result:** \`$SMOKE_OUTCOME\`"
+            echo ""
+            echo "> Note: A successful deployment does not imply production verification passed. Both must be green."
+          } >> "$GITHUB_STEP_SUMMARY"

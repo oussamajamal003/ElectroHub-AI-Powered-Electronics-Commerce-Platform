@@ -272,6 +272,16 @@
   }
 }
 
+.smallMobileThemeToggle {
+  display: none;
+  border: 0;
+  background: transparent;
+}
+
+.smallMobileThemeToggle span {
+  margin-left: $spacing-2;
+}
+
 // Discovery Console trigger — an icon button that widens into a search pill with its shortcut on wide screens.
 .searchTriggerLabel,
 .searchTriggerKey {
@@ -656,7 +666,21 @@
 }
 
 // ─────────────────────────────────────────────────────────────
-// SMALL MOBILE (≤ 420px): keep the full shopper header inside narrow phone viewports such as 390px.
+// SMALL MOBILE THEME PLACEMENT (≤ 480px)
+// ─────────────────────────────────────────────────────────────
+
+@media (max-width: 480px) {
+  .headerThemeToggle {
+    display: none;
+  }
+
+  .smallMobileThemeToggle {
+    display: flex;
+  }
+}
+
+// ─────────────────────────────────────────────────────────────
+// NARROW MOBILE (≤ 420px): keep the full shopper header compact.
 // ─────────────────────────────────────────────────────────────
 
 @media (max-width: 420px) {
@@ -685,7 +709,7 @@
   }
 }
 
-// ≤ 360px (320px phones, or ~400%+ browser zoom): the signed-in header carries bell, search, theme, cart, wishlist and avatar.
+// ≤ 360px (320px phones, or ~400%+ browser zoom): compact sizing keeps the signed-in header controls reachable.
 // Slightly smaller avatar and logo keep every control reachable without horizontal page scroll (Task 06.2).
 @media (max-width: 360px) {
   .brandLogo > span:last-child { font-size: 17px; }
