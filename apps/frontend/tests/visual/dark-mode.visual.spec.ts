@@ -129,12 +129,56 @@ test.describe('theme preference and header toggles', () => {
     await profile.click();
     const darkMode = page.getByRole('menuitem', { name: 'Switch to dark mode' });
     await expect(darkMode).toBeVisible();
+    await expect(darkMode).toHaveText('Dark Mode');
+    await expect(darkMode.locator('svg')).toHaveClass(/lucide-moon/);
+    await expect(darkMode.locator('svg')).toHaveAttribute('width', '15');
+
+    const account = page.getByRole('menuitem', { name: 'My Account' });
+    const rowStyle = async (item: typeof darkMode) => item.evaluate(element => {
+      const style = getComputedStyle(element);
+      const icon = element.querySelector('svg')!.getBoundingClientRect();
+      const label = element.querySelector('span')!.getBoundingClientRect();
+      const row = element.getBoundingClientRect();
+      return {
+        x: row.x,
+        width: row.width,
+        height: row.height,
+        padding: style.padding,
+        fontFamily: style.fontFamily,
+        fontSize: style.fontSize,
+        fontWeight: style.fontWeight,
+        lineHeight: style.lineHeight,
+        alignItems: style.alignItems,
+        borderTopWidth: style.borderTopWidth,
+        borderTopStyle: style.borderTopStyle,
+        backgroundColor: style.backgroundColor,
+        iconWidth: icon.width,
+        iconLabelGap: label.x - icon.right,
+      };
+    });
+    expect(await rowStyle(darkMode)).toEqual(await rowStyle(account));
+
+    await darkMode.hover();
+    const themeHover = await darkMode.evaluate(element => getComputedStyle(element).backgroundColor);
+    await account.hover();
+    const accountHover = await account.evaluate(element => getComputedStyle(element).backgroundColor);
+    expect(themeHover).toBe(accountHover);
+
+    await darkMode.focus();
+    const themeFocus = await darkMode.evaluate(element => getComputedStyle(element).backgroundColor);
+    await account.focus();
+    const accountFocus = await account.evaluate(element => getComputedStyle(element).backgroundColor);
+    expect(themeFocus).toBe(accountFocus);
+
     await darkMode.click();
     await expect.poll(() => appliedTheme(page)).toBe('dark');
 
     await profile.click();
     const lightMode = page.getByRole('menuitem', { name: 'Switch to light mode' });
     await expect(lightMode).toBeVisible();
+    await expect(lightMode).toHaveText('Light Mode');
+    await expect(lightMode.locator('svg')).toHaveClass(/lucide-sun/);
+    await expect(lightMode.locator('svg')).toHaveAttribute('width', '15');
     await lightMode.click();
     await expect.poll(() => appliedTheme(page)).toBe('light');
 

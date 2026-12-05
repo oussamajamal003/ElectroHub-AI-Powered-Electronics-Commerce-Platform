@@ -274,6 +274,8 @@
 
 .smallMobileThemeToggle {
   display: none;
+  border: 0;
+  background: transparent;
 }
 
 .smallMobileThemeToggle span {
@@ -674,14 +676,6 @@
 
   .smallMobileThemeToggle {
     display: flex;
-    width: 100%;
-    height: auto;
-    justify-content: flex-start;
-    border: 0;
-    padding: 0;
-    color: inherit;
-    font: inherit;
-    text-align: left;
   }
 }
 

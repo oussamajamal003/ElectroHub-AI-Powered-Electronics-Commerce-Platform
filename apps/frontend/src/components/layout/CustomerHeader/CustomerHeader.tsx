@@ -308,7 +308,7 @@ export function CustomerHeader({ cartCount: countOverride, wishlistCount: wishli
                           </Link>
                         </DropdownMenuItem>
                         <DropdownMenuItem asChild>
-                          <ThemeToggle className={styles.smallMobileThemeToggle} visibleLabel="Dark Mode" />
+                          <ThemeToggle className={styles.smallMobileThemeToggle} iconSize={15} showModeLabel />
                         </DropdownMenuItem>
                           </>
                         )}

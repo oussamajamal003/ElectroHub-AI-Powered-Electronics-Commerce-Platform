@@ -3,9 +3,9 @@ import { Moon, Sun } from 'lucide-react';
 import { useTheme } from './ThemeProvider';
 
 export interface ThemeToggleProps extends ButtonHTMLAttributes<HTMLButtonElement> {
-  /** The host header's icon-button class, so the toggle matches its neighbours (size, hover, focus ring). */
+  /** The host surface's class, so the toggle matches its neighbouring controls. */
   iconSize?: number;
-  visibleLabel?: string;
+  showModeLabel?: boolean;
 }
 
 /**
@@ -14,9 +14,10 @@ export interface ThemeToggleProps extends ButtonHTMLAttributes<HTMLButtonElement
  * used (ARIA APG: a toggle button keeps a constant label when it exposes a pressed state).
  */
 export const ThemeToggle = forwardRef<HTMLButtonElement, ThemeToggleProps>(
-  ({ className, iconSize = 20, visibleLabel, onClick, ...buttonProps }, ref) => {
+  ({ className, iconSize = 20, showModeLabel = false, onClick, ...buttonProps }, ref) => {
     const { theme, toggleTheme } = useTheme();
     const label = theme === 'dark' ? 'Switch to light mode' : 'Switch to dark mode';
+    const modeLabel = theme === 'dark' ? 'Light Mode' : 'Dark Mode';
     const Icon = theme === 'dark' ? Sun : Moon;
     return (
       <button
@@ -34,7 +35,7 @@ export const ThemeToggle = forwardRef<HTMLButtonElement, ThemeToggleProps>(
         data-active-theme={theme}
       >
         <Icon size={iconSize} aria-hidden="true" />
-        {visibleLabel && <span>{visibleLabel}</span>}
+        {showModeLabel && <span>{modeLabel}</span>}
       </button>
     );
   },

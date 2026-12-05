@@ -538,6 +538,9 @@ describe('CustomerHeader', () => {
     const orders = await screen.findByRole('menuitem', { name: 'My Orders' });
     const darkMode = await screen.findByRole('menuitem', { name: 'Switch to dark mode' });
     expect(orders.compareDocumentPosition(darkMode) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(darkMode).toHaveTextContent('Dark Mode');
+    expect(darkMode.querySelector('svg')).toHaveClass('lucide-moon');
+    expect(darkMode.querySelector('svg')).toHaveAttribute('width', '15');
 
     fireEvent.click(darkMode);
     await waitFor(() => expect(document.documentElement).toHaveAttribute('data-theme', 'dark'));
@@ -545,6 +548,9 @@ describe('CustomerHeader', () => {
     trigger.focus();
     fireEvent.keyDown(trigger, { key: 'Enter' });
     const lightMode = await screen.findByRole('menuitem', { name: 'Switch to light mode' });
+    expect(lightMode).toHaveTextContent('Light Mode');
+    expect(lightMode.querySelector('svg')).toHaveClass('lucide-sun');
+    expect(lightMode.querySelector('svg')).toHaveAttribute('width', '15');
     fireEvent.click(lightMode);
     await waitFor(() => expect(document.documentElement).toHaveAttribute('data-theme', 'light'));
 
