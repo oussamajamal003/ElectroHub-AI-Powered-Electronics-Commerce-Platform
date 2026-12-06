@@ -35,7 +35,7 @@ function verifyAttestationOutput(output, manifest, subjectDigest) {
       cert.sourceRepositoryIdentifier === EXPECTED.repositoryId &&
       cert.sourceRepositoryOwnerIdentifier === EXPECTED.repositoryOwnerId &&
       cert.sourceRepositoryRef === EXPECTED.sourceRef &&
-      cert.sourceRepositoryDigest === `sha1:${manifest.source.sha}` &&
+      (cert.sourceRepositoryDigest === manifest.source.sha || cert.sourceRepositoryDigest === `sha1:${manifest.source.sha}`) &&
       cert.runnerEnvironment === 'github-hosted' &&
       cert.runInvocationURI === expectedInvocation &&
       cert.buildTrigger === 'workflow_dispatch' &&
@@ -53,7 +53,7 @@ function verifyAttestationOutput(output, manifest, subjectDigest) {
     if (cert.issuer !== EXPECTED.issuer) mismatches.push(`issuer=${cert.issuer}`);
     if (cert.buildSignerURI !== expectedSigner) mismatches.push(`buildSignerURI=${cert.buildSignerURI}`);
     if (cert.buildSignerDigest !== manifest.source.sha) mismatches.push(`buildSignerDigest=${cert.buildSignerDigest}`);
-    if (cert.sourceRepositoryDigest !== `sha1:${manifest.source.sha}`) mismatches.push(`sourceRepositoryDigest=${cert.sourceRepositoryDigest}`);
+    if (cert.sourceRepositoryDigest !== manifest.source.sha && cert.sourceRepositoryDigest !== `sha1:${manifest.source.sha}`) mismatches.push(`sourceRepositoryDigest=${cert.sourceRepositoryDigest}`);
     if (cert.runInvocationURI !== expectedInvocation) mismatches.push(`runInvocationURI=${cert.runInvocationURI}`);
     if (subjectAlternativeName(cert) !== expectedSigner) mismatches.push(`san=${subjectAlternativeName(cert)}`);
     fail(`no attestation matches the pinned repository IDs, trusted workflow, exact source SHA, run, runner, and artifact digest (${mismatches.join(', ')})`);
