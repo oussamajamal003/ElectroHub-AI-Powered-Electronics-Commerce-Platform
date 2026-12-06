@@ -315,11 +315,14 @@ jobs:
       - name: Deploy prebuilt frontend to Vercel
         env:
           VERCEL_TOKEN: ${{ secrets.VERCEL_TOKEN }}
+          VERCEL_ORG_ID: team_rUi7264oUyxwCl1dLUGwGt5U
+          VERCEL_PROJECT_ID: prj_EcmFuyj2xoJm9QklbgQlEyHpETxA
           RELEASE_SOURCE_SHA: ${{ github.sha }}
           BACKEND_IMAGE_DIGEST: ${{ needs.build-backend-image.outputs.image_digest }}
         run: |
-          cp -r release-artifacts/frontend/.vercel .vercel
-          npx vercel deploy --prebuilt --prod --yes --token="${VERCEL_TOKEN}" > vercel-deploy-url.txt
+          mkdir -p .vercel
+          cp -r release-artifacts/frontend/.vercel/output .vercel/output
+          npx vercel deploy --prebuilt --prod --yes --scope team_rUi7264oUyxwCl1dLUGwGt5U --token="${VERCEL_TOKEN}" > vercel-deploy-url.txt
           node scripts/release/verify-vercel-deployment.cjs "$(cat vercel-deploy-url.txt)" release-artifacts/manifest/release-manifest.json
 
       - name: Switch Render service to digest-pinned GHCR image and verify health
