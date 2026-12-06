@@ -146,7 +146,7 @@ jobs:
         run: |
           npx vercel pull --yes --environment=production --token="${VERCEL_TOKEN}"
           node scripts/release/prepare-vercel-output.cjs
-          (cd .vercel/output && find config.json static -type f ! -name '.gitkeep' | LC_ALL=C sort | tar -czf ../../frontend-output.tar.gz -T -)
+          tar --exclude='.gitkeep' -czf frontend-output.tar.gz -C .vercel/output config.json static
       - name: Attest frontend archive
         uses: actions/attest-build-provenance@96b4a1ef7235a096b17240c259729fdd70c83d45 # v2.0.0
         with:
