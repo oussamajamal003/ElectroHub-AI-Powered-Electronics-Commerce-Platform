@@ -6,7 +6,9 @@ const BASE_SHA = 'f2398f298d17f4d96d9678a4341d5333a819f936';
 const EXACT_ALLOWED = new Set([
   '.github/scripts/check-workflow-policy.cjs',
   '.github/workflows/release-vercel-render.yml',
+  'PRE_COMMIT_AUDIT.md',
   'docs/09_Deployment/PRODUCTION_RELEASE_PROVENANCE.md',
+  'docs/10_Operations/PRODUCTION_ADMIN_BOOTSTRAP.md',
   'scripts/validate-vercel-config.cjs',
   'scripts/verify-ci-config.mjs',
   'vercel.json',
