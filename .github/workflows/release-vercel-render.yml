@@ -146,16 +146,16 @@ jobs:
         run: |
           npx vercel pull --yes --environment=production --token="${VERCEL_TOKEN}"
           node scripts/release/prepare-vercel-output.cjs
-          tar -czf frontend-prebuilt.tar.gz -C .vercel/output .
+          tar -czf frontend-output.tar.gz -C .vercel/output .
       - name: Attest frontend archive
         uses: actions/attest-build-provenance@96b4a1ef7235a096b17240c259729fdd70c83d45 # v2.0.0
         with:
-          subject-path: frontend-prebuilt.tar.gz
+          subject-path: frontend-output.tar.gz
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: frontend-release
           path: |
-            frontend-prebuilt.tar.gz
+            frontend-output.tar.gz
             .vercel/output/
           retention-days: 5
 
@@ -232,7 +232,10 @@ jobs:
         env:
           RELEASE_SOURCE_SHA: ${{ github.sha }}
           AUTHORIZATION_REFERENCE: ${{ inputs.authorization_reference }}
-        run: node scripts/release/create-release-manifest.cjs
+        run: |
+          mkdir -p release-artifacts
+          cp frontend-output.tar.gz release-artifacts/frontend-output.tar.gz
+          node scripts/release/create-release-manifest.cjs
       - name: Attest release manifest
         uses: actions/attest-build-provenance@96b4a1ef7235a096b17240c259729fdd70c83d45 # v2.0.0
         with:
@@ -278,17 +281,17 @@ jobs:
         run: |
           gh attestation trusted-root > /dev/null
           MANIFEST_DIGEST="sha256:$(sha256sum release-artifacts/manifest/release-manifest.json | awk '{print $1}')"
-          FRONTEND_DIGEST="sha256:$(sha256sum release-artifacts/frontend/frontend-prebuilt.tar.gz | awk '{print $1}')"
+          FRONTEND_DIGEST="sha256:$(sha256sum release-artifacts/frontend/frontend-output.tar.gz | awk '{print $1}')"
 
           gh attestation verify release-artifacts/manifest/release-manifest.json \
             --repo "${{ github.repository }}" --format json > manifest-attestation.json
           node scripts/release/verify-attestation-identity.cjs \
             manifest-attestation.json release-artifacts/manifest/release-manifest.json "${MANIFEST_DIGEST}" release-artifacts/manifest/release-manifest.json
 
-          gh attestation verify release-artifacts/frontend/frontend-prebuilt.tar.gz \
+          gh attestation verify release-artifacts/frontend/frontend-output.tar.gz \
             --repo "${{ github.repository }}" --format json > frontend-attestation.json
           node scripts/release/verify-attestation-identity.cjs \
-            frontend-attestation.json release-artifacts/manifest/release-manifest.json "${FRONTEND_DIGEST}" release-artifacts/frontend/frontend-prebuilt.tar.gz
+            frontend-attestation.json release-artifacts/manifest/release-manifest.json "${FRONTEND_DIGEST}" release-artifacts/frontend/frontend-output.tar.gz
 
           gh attestation verify "oci://ghcr.io/oussamajamal003/electrohub-backend@${BACKEND_IMAGE_DIGEST}" \
             --repo "${{ github.repository }}" --format json > backend-attestation.json
@@ -297,7 +300,7 @@ jobs:
 
           node scripts/release/verify-release-artifact.cjs \
             release-artifacts/manifest/release-manifest.json \
-            release-artifacts/frontend/frontend-prebuilt.tar.gz \
+            release-artifacts/frontend/frontend-output.tar.gz \
             release-artifacts/backend-image.json \
             release-artifacts/frontend/.vercel/output
 
