@@ -223,7 +223,7 @@ jobs:
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
         with:
           name: frontend-release
-          path: release-artifacts/frontend
+          path: .
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
         with:
           name: backend-image-metadata
@@ -232,12 +232,7 @@ jobs:
         env:
           RELEASE_SOURCE_SHA: ${{ github.sha }}
           AUTHORIZATION_REFERENCE: ${{ inputs.authorization_reference }}
-        run: |
-          node scripts/release/create-release-manifest.cjs \
-            release-artifacts/frontend/frontend-prebuilt.tar.gz \
-            release-artifacts/backend-image.json \
-            release-artifacts/frontend/.vercel/output \
-            release-manifest.json
+        run: node scripts/release/create-release-manifest.cjs
       - name: Attest release manifest
         uses: actions/attest-build-provenance@96b4a1ef7235a096b17240c259729fdd70c83d45 # v2.0.0
         with:
