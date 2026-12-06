@@ -25,7 +25,6 @@ function hashMaterials(root) {
     '.github/scripts/check-workflow-policy.cjs',
     'scripts/validate-vercel-config.cjs',
     'scripts/verify-ci-config.mjs',
-    'docs/09_Deployment/PRODUCTION_RELEASE_PROVENANCE.md',
   ];
   const scriptsDir = path.join(root, 'scripts/release');
   const scripts = fs.readdirSync(scriptsDir).filter((name) => name.endsWith('.cjs')).sort().map((name) => `scripts/release/${name}`);
