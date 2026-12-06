@@ -54,7 +54,10 @@ function verifyReleaseArtifact({ manifest, archivePath, backendMetadataPath, out
     if (!name || name.startsWith('/') || name.includes('\\') || name.split('/').some((part) => part === '..' || part === '.' || part === '')) throw new Error('frontend release archive contains an unsafe path');
     (isDirectory ? actualDirectories : actualFiles).add(name);
   }
-  if (actualFiles.size !== expectedFiles.size || [...expectedFiles].some((name) => !actualFiles.has(name))) throw new Error(`frontend release archive files do not match the signed file manifest (actual=${actualFiles.size}, expected=${expectedFiles.size})`);
+  if (actualFiles.size !== expectedFiles.size || [...expectedFiles].some((name) => !actualFiles.has(name))) {
+    const missing = [...expectedFiles].filter((name) => !actualFiles.has(name)).slice(0, 2);
+    throw new Error(`frontend release archive files do not match the signed file manifest (actual=${actualFiles.size}, expected=${expectedFiles.size}, missing=${missing.join('|')}, firstActual=${[...actualFiles][0]})`);
+  }
   if ([...actualDirectories].some((name) => !expectedDirectories.has(name)) || [...expectedDirectories].some((name) => !actualDirectories.has(name))) throw new Error('frontend release archive directories do not match the signed file manifest');
 
   const extracted = fs.mkdtempSync(path.join(os.tmpdir(), 'electrohub-release-'));
