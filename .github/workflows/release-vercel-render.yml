@@ -239,11 +239,11 @@ jobs:
       - name: Attest release manifest
         uses: actions/attest-build-provenance@96b4a1ef7235a096b17240c259729fdd70c83d45 # v2.0.0
         with:
-          subject-path: release-manifest.json
+          subject-path: release-artifacts/release-manifest.json
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: release-manifest
-          path: release-manifest.json
+          path: release-artifacts/release-manifest.json
           retention-days: 5
 
   deploy-production:
