@@ -193,7 +193,7 @@ function checkWorkflow(name, rawText) {
     if (!/cancel-in-progress:\s*false/.test(text) || !/group:\s*electrohub-production-release-deploy/.test(text)) fail('Vercel/Render release must serialize deployments without cancelling an in-flight release');
     if (!text.includes('Required / Quality Gate') || !text.includes('Security / NPM Audit')) fail('Vercel/Render release must run exact-SHA quality and NPM audit jobs');
     if (!/id-token:\s*write/.test(text) || !/attestations:\s*write/.test(text) || !/packages:\s*write/.test(text)) fail('Vercel/Render provenance jobs must grant only the required OIDC, attestation and package permissions');
-    for (const required of ['actions/attest@', 'gh attestation verify', 'verify-attestation-identity.cjs', 'gh attestation trusted-root']) {
+    for (const required of ['actions/attest-build-provenance@', 'gh attestation verify', 'verify-attestation-identity.cjs', 'gh attestation trusted-root']) {
       if (!text.includes(required)) fail(`Vercel/Render release must include trusted artifact provenance: ${required}`);
     }
     for (const required of ['docker buildx build', 'ghcr.io/oussamajamal003/electrohub-backend', 'image@sha256:', 'vercel deploy --prebuilt --prod', 'render-image-release.cjs apply']) {
