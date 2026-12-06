@@ -146,7 +146,7 @@ jobs:
         run: |
           npx vercel pull --yes --environment=production --token="${VERCEL_TOKEN}"
           node scripts/release/prepare-vercel-output.cjs
-          tar -czf frontend-output.tar.gz -C .vercel/output/static $(ls -A .vercel/output/static)
+          (cd .vercel/output/static && find . -type f | LC_ALL=C sort | sed 's|^\./||' | tar -czf ../../../frontend-output.tar.gz -T -)
       - name: Attest frontend archive
         uses: actions/attest-build-provenance@96b4a1ef7235a096b17240c259729fdd70c83d45 # v2.0.0
         with:
