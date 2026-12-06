@@ -122,6 +122,7 @@ jobs:
     name: Build & Attest Frontend (Vercel Prebuilt)
     needs: [validate-source, quality-gate, npm-audit]
     if: github.ref == 'refs/heads/develop'
+    environment: electrohub-production-deploy
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -139,6 +140,7 @@ jobs:
       - name: Prepare Vercel prebuilt output and archive
         env:
           RELEASE_SOURCE_SHA: ${{ github.sha }}
+          VERCEL_TOKEN: ${{ secrets.VERCEL_TOKEN }}
         run: |
           node scripts/release/prepare-vercel-output.cjs
           tar -czf frontend-prebuilt.tar.gz -C .vercel/output .
@@ -180,7 +182,7 @@ jobs:
           docker buildx build \
             --platform linux/amd64 \
             --file apps/backend/Dockerfile \
-            --tag "ghcr.io/ousamajamal003/electrohub-backend:${{ github.sha }}" \
+            --tag "ghcr.io/oussamajamal003/electrohub-backend:${{ github.sha }}" \
             --metadata-file buildx-metadata.json \
             --push \
             .
@@ -195,7 +197,7 @@ jobs:
       - name: Attest backend OCI image
         uses: actions/attest@11bbd243972067817e9ed160cb123cab3601f436 # v2.0.0
         with:
-          subject-name: ghcr.io/ousamajamal003/electrohub-backend
+          subject-name: ghcr.io/oussamajamal003/electrohub-backend
           subject-digest: ${{ steps.metadata.outputs.digest }}
           push-to-registry: true
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
@@ -290,7 +292,7 @@ jobs:
           node scripts/release/verify-attestation-identity.cjs \
             frontend-attestation.json release-artifacts/manifest/release-manifest.json "${FRONTEND_DIGEST}" release-artifacts/frontend/frontend-prebuilt.tar.gz
 
-          gh attestation verify "oci://ghcr.io/ousamajamal003/electrohub-backend@${BACKEND_IMAGE_DIGEST}" \
+          gh attestation verify "oci://ghcr.io/oussamajamal003/electrohub-backend@${BACKEND_IMAGE_DIGEST}" \
             --repo "${{ github.repository }}" --format json > backend-attestation.json
           node scripts/release/verify-attestation-identity.cjs \
             backend-attestation.json release-artifacts/manifest/release-manifest.json "${BACKEND_IMAGE_DIGEST}"
@@ -327,4 +329,4 @@ jobs:
           BACKEND_IMAGE_DIGEST: ${{ needs.build-backend-image.outputs.image_digest }}
         run: |
           node scripts/release/render-image-release.cjs apply
-          echo "Deployed image@sha256: ghcr.io/ousamajamal003/electrohub-backend@${BACKEND_IMAGE_DIGEST}"
+          echo "Deployed image@sha256: ghcr.io/oussamajamal003/electrohub-backend@${BACKEND_IMAGE_DIGEST}"

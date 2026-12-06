@@ -196,7 +196,7 @@ function checkWorkflow(name, rawText) {
     for (const required of ['actions/attest@', 'gh attestation verify', 'verify-attestation-identity.cjs', 'gh attestation trusted-root']) {
       if (!text.includes(required)) fail(`Vercel/Render release must include trusted artifact provenance: ${required}`);
     }
-    for (const required of ['docker buildx build', 'ghcr.io/ousamajamal003/electrohub-backend', 'image@sha256:', 'vercel deploy --prebuilt --prod', 'render-image-release.cjs apply']) {
+    for (const required of ['docker buildx build', 'ghcr.io/oussamajamal003/electrohub-backend', 'image@sha256:', 'vercel deploy --prebuilt --prod', 'render-image-release.cjs apply']) {
       if (!text.includes(required)) fail(`Vercel/Render release is missing a required exact-artifact operation: ${required}`);
     }
     if (!/listForRef/.test(text) || !text.includes('refs/heads/develop')) fail('Vercel/Render release must reject stale source commits');
