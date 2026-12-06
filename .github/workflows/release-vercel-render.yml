@@ -99,7 +99,7 @@ jobs:
           node-version: '22'
           cache: 'npm'
       - run: npm ci
-      - run: npx prisma generate --schema=apps/backend/prisma/schema.prisma
+      - run: npm exec --workspace=@electrohub/backend -- prisma generate
       - run: npm run typecheck --workspace=@electrohub/backend
       - run: npm run typecheck --workspace=@electrohub/frontend
       - run: npm run build --workspace=@electrohub/backend
