@@ -1,0 +1,329 @@
+name: Production Release (Vercel + Render)
+
+on:
+  workflow_dispatch:
+    inputs:
+      approved_commit:
+        description: 'Full lowercase 40-character commit SHA on develop approved for production release'
+        required: true
+        type: string
+      authorization_reference:
+        description: 'Change/release authorization reference (e.g. PR or ticket ID)'
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  group: electrohub-production-release-deploy
+  cancel-in-progress: false
+
+jobs:
+  validate-source:
+    name: Validate Approved Source & Policy
+    if: github.ref == 'refs/heads/develop'
+    runs-on: ubuntu-latest
+    outputs:
+      source_sha: ${{ steps.validate.outputs.source_sha }}
+    steps:
+      - name: Validate dispatch inputs, attempt 1, and exact SHA
+        id: validate
+        env:
+          APPROVED_COMMIT: ${{ inputs.approved_commit }}
+          AUTH_REF: ${{ inputs.authorization_reference }}
+          GITHUB_SHA: ${{ github.sha }}
+          RUN_ATTEMPT: ${{ github.run_attempt }}
+        run: |
+          if [ "${RUN_ATTEMPT}" != "1" ]; then
+            echo "::error::Release workflow must run on attempt 1 (got ${RUN_ATTEMPT})."
+            exit 1
+          fi
+          if [ -z "${AUTH_REF}" ]; then
+            echo "::error::authorization_reference must not be empty."
+            exit 1
+          fi
+          if ! printf '%s' "${APPROVED_COMMIT}" | grep -Eq '^[a-f0-9]{40}$'; then
+            echo "::error::APPROVED_COMMIT must be a full lowercase 40-character SHA."
+            exit 1
+          fi
+          if [ "${APPROVED_COMMIT}" != "${GITHUB_SHA}" ]; then
+            echo "::error::APPROVED_COMMIT (${APPROVED_COMMIT}) does not match GITHUB_SHA (${GITHUB_SHA})."
+            exit 1
+          fi
+          echo "source_sha=${GITHUB_SHA}" >> "${GITHUB_OUTPUT}"
+
+      - name: Reject stale source commits against remote develop
+        uses: actions/github-script@f28e40c7f34bde8b3046d885e986cb6290c5673b # v7.1.0
+        with:
+          script: |
+            const { data: commits } = await github.rest.repos.listForRef({
+              owner: context.repo.owner,
+              repo: context.repo.repo,
+              ref: 'refs/heads/develop',
+              per_page: 1,
+            });
+            const headSha = commits?.[0]?.sha;
+            if (!headSha || headSha !== context.sha) {
+              core.setFailed(`Stale source commit: remote refs/heads/develop is ${headSha}, but workflow SHA is ${context.sha}.`);
+            }
+
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          fetch-depth: 0
+
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: '22'
+          cache: 'npm'
+
+      - name: Verify release scope, config, and workflow policy
+        env:
+          RELEASE_SOURCE_SHA: ${{ github.sha }}
+        run: |
+          node scripts/release/check-release-scope.cjs
+          node scripts/validate-vercel-config.cjs
+          node scripts/verify-ci-config.mjs
+          node .github/scripts/check-workflow-policy.cjs
+          node --test .github/scripts/ci-safety.test.cjs .github/scripts/quality-gates.test.cjs
+
+  quality-gate:
+    name: Required / Quality Gate
+    needs: [validate-source]
+    if: github.ref == 'refs/heads/develop'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: '22'
+          cache: 'npm'
+      - run: npm ci
+      - run: npm run typecheck --workspace=@electrohub/backend
+      - run: npm run typecheck --workspace=@electrohub/frontend
+      - run: npm run build --workspace=@electrohub/backend
+      - run: npm run build --workspace=@electrohub/frontend
+
+  npm-audit:
+    name: Security / NPM Audit
+    needs: [validate-source]
+    if: github.ref == 'refs/heads/develop'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: '22'
+          cache: 'npm'
+      - run: npm audit --audit-level=high --omit=dev
+
+  build-frontend:
+    name: Build & Attest Frontend (Vercel Prebuilt)
+    needs: [validate-source, quality-gate, npm-audit]
+    if: github.ref == 'refs/heads/develop'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      id-token: write
+      attestations: write
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: '22'
+          cache: 'npm'
+      - run: npm ci
+      - name: Build frontend static output
+        run: npm run build --workspace=@electrohub/frontend
+      - name: Prepare Vercel prebuilt output and archive
+        env:
+          RELEASE_SOURCE_SHA: ${{ github.sha }}
+        run: |
+          node scripts/release/prepare-vercel-output.cjs
+          tar -czf frontend-prebuilt.tar.gz -C .vercel/output .
+      - name: Attest frontend archive
+        uses: actions/attest@11bbd243972067817e9ed160cb123cab3601f436 # v2.0.0
+        with:
+          subject-path: frontend-prebuilt.tar.gz
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: frontend-release
+          path: |
+            frontend-prebuilt.tar.gz
+            .vercel/output/
+          retention-days: 5
+
+  build-backend-image:
+    name: Build, Publish & Attest Backend Image (GHCR)
+    needs: [validate-source, quality-gate, npm-audit]
+    if: github.ref == 'refs/heads/develop'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write
+      id-token: write
+      attestations: write
+    outputs:
+      image_digest: ${{ steps.metadata.outputs.digest }}
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+      - uses: docker/setup-buildx-action@8d2750c68a42422c14e847fe6c8ac0403b4cbd6f # v3.0.0
+      - uses: docker/login-action@c94ce9fb468520275223c153574b00df6fe4bcc9 # v3.0.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - name: Build and push backend image (linux/amd64)
+        id: build
+        run: |
+          docker buildx build \
+            --platform linux/amd64 \
+            --file apps/backend/Dockerfile \
+            --tag "ghcr.io/ousamajamal003/electrohub-backend:${{ github.sha }}" \
+            --metadata-file buildx-metadata.json \
+            --push \
+            .
+      - name: Record backend image metadata
+        id: metadata
+        env:
+          RELEASE_SOURCE_SHA: ${{ github.sha }}
+        run: |
+          node scripts/release/create-backend-image-metadata.cjs buildx-metadata.json backend-image.json
+          DIGEST=$(node -e "console.log(JSON.parse(require('fs').readFileSync('backend-image.json','utf8')).digest)")
+          echo "digest=${DIGEST}" >> "${GITHUB_OUTPUT}"
+      - name: Attest backend OCI image
+        uses: actions/attest@11bbd243972067817e9ed160cb123cab3601f436 # v2.0.0
+        with:
+          subject-name: ghcr.io/ousamajamal003/electrohub-backend
+          subject-digest: ${{ steps.metadata.outputs.digest }}
+          push-to-registry: true
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: backend-image-metadata
+          path: backend-image.json
+          retention-days: 5
+
+  attest-release-manifest:
+    name: Create & Attest Release Manifest
+    needs: [validate-source, build-frontend, build-backend-image]
+    if: github.ref == 'refs/heads/develop'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      id-token: write
+      attestations: write
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: frontend-release
+          path: release-artifacts/frontend
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: backend-image-metadata
+          path: release-artifacts/backend
+      - name: Create release manifest
+        env:
+          RELEASE_SOURCE_SHA: ${{ github.sha }}
+          AUTHORIZATION_REFERENCE: ${{ inputs.authorization_reference }}
+        run: |
+          node scripts/release/create-release-manifest.cjs \
+            release-artifacts/frontend/frontend-prebuilt.tar.gz \
+            release-artifacts/backend/backend-image.json \
+            release-artifacts/frontend/.vercel/output \
+            release-manifest.json
+      - name: Attest release manifest
+        uses: actions/attest@11bbd243972067817e9ed160cb123cab3601f436 # v2.0.0
+        with:
+          subject-path: release-manifest.json
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: release-manifest
+          path: release-manifest.json
+          retention-days: 5
+
+  deploy-production:
+    name: Verify Provenance & Deploy (Vercel + Render)
+    needs: [validate-source, build-frontend, build-backend-image, attest-release-manifest]
+    if: github.ref == 'refs/heads/develop'
+    environment: electrohub-production-deploy
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: '22'
+          cache: 'npm'
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: frontend-release
+          path: release-artifacts/frontend
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: backend-image-metadata
+          path: release-artifacts/backend
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: release-manifest
+          path: release-artifacts/manifest
+
+      - name: Refresh TUF trusted root and verify all attestations
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          RELEASE_SOURCE_SHA: ${{ github.sha }}
+          BACKEND_IMAGE_DIGEST: ${{ needs.build-backend-image.outputs.image_digest }}
+        run: |
+          gh attestation trusted-root > /dev/null
+          MANIFEST_DIGEST="sha256:$(sha256sum release-artifacts/manifest/release-manifest.json | awk '{print $1}')"
+          FRONTEND_DIGEST="sha256:$(sha256sum release-artifacts/frontend/frontend-prebuilt.tar.gz | awk '{print $1}')"
+
+          gh attestation verify release-artifacts/manifest/release-manifest.json \
+            --repo "${{ github.repository }}" --format json > manifest-attestation.json
+          node scripts/release/verify-attestation-identity.cjs \
+            manifest-attestation.json release-artifacts/manifest/release-manifest.json "${MANIFEST_DIGEST}" release-artifacts/manifest/release-manifest.json
+
+          gh attestation verify release-artifacts/frontend/frontend-prebuilt.tar.gz \
+            --repo "${{ github.repository }}" --format json > frontend-attestation.json
+          node scripts/release/verify-attestation-identity.cjs \
+            frontend-attestation.json release-artifacts/manifest/release-manifest.json "${FRONTEND_DIGEST}" release-artifacts/frontend/frontend-prebuilt.tar.gz
+
+          gh attestation verify "oci://ghcr.io/ousamajamal003/electrohub-backend@${BACKEND_IMAGE_DIGEST}" \
+            --repo "${{ github.repository }}" --format json > backend-attestation.json
+          node scripts/release/verify-attestation-identity.cjs \
+            backend-attestation.json release-artifacts/manifest/release-manifest.json "${BACKEND_IMAGE_DIGEST}"
+
+          node scripts/release/verify-release-artifact.cjs \
+            release-artifacts/manifest/release-manifest.json \
+            release-artifacts/frontend/frontend-prebuilt.tar.gz \
+            release-artifacts/backend/backend-image.json \
+            release-artifacts/frontend/.vercel/output
+
+      - name: Render preflight (read-only)
+        env:
+          RENDER_API_KEY: ${{ secrets.RENDER_API_KEY }}
+          GHCR_PULL_TOKEN: ${{ secrets.GHCR_PULL_TOKEN }}
+          RELEASE_SOURCE_SHA: ${{ github.sha }}
+          BACKEND_IMAGE_DIGEST: ${{ needs.build-backend-image.outputs.image_digest }}
+        run: node scripts/release/render-image-release.cjs preflight
+
+      - name: Deploy prebuilt frontend to Vercel
+        env:
+          VERCEL_TOKEN: ${{ secrets.VERCEL_TOKEN }}
+          RELEASE_SOURCE_SHA: ${{ github.sha }}
+          BACKEND_IMAGE_DIGEST: ${{ needs.build-backend-image.outputs.image_digest }}
+        run: |
+          cp -r release-artifacts/frontend/.vercel .vercel
+          npx vercel deploy --prebuilt --prod --yes --token="${VERCEL_TOKEN}" > vercel-deploy-url.txt
+          node scripts/release/verify-vercel-deployment.cjs "$(cat vercel-deploy-url.txt)" release-artifacts/manifest/release-manifest.json
+
+      - name: Switch Render service to digest-pinned GHCR image and verify health
+        env:
+          RENDER_API_KEY: ${{ secrets.RENDER_API_KEY }}
+          GHCR_PULL_TOKEN: ${{ secrets.GHCR_PULL_TOKEN }}
+          RELEASE_SOURCE_SHA: ${{ github.sha }}
+          BACKEND_IMAGE_DIGEST: ${{ needs.build-backend-image.outputs.image_digest }}
+        run: |
+          node scripts/release/render-image-release.cjs apply
+          echo "Deployed image@sha256: ghcr.io/ousamajamal003/electrohub-backend@${BACKEND_IMAGE_DIGEST}"

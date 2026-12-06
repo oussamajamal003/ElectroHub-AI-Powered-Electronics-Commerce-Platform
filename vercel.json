@@ -5,6 +5,7 @@
   "buildCommand": "npm run build --workspace=@electrohub/frontend",
   "outputDirectory": "apps/frontend/dist",
   "devCommand": "npm run dev --workspace=@electrohub/frontend",
+  "git": { "deploymentEnabled": { "develop": false } },
   "rewrites": [
     { "source": "/api", "destination": "https://electrohub-api-0ub1.onrender.com/api" },
     { "source": "/api/:path*", "destination": "https://electrohub-api-0ub1.onrender.com/api/:path*" },

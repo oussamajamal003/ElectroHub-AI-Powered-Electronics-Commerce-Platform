@@ -13,7 +13,8 @@ const path = require('node:path');
 /** The only workflows allowed to deploy migrations or read shared-database secrets. */
 const MIGRATION_WORKFLOWS = new Set(['dev-migration.yml', 'prod-migration.yml']);
 const PRODUCTION_RELEASE_WORKFLOW = 'deploy-production.yml';
-const PRIVILEGED_PRODUCTION_WORKFLOWS = new Set(['deploy-production.yml', 'prod-migration.yml']);
+const VERCEL_RENDER_RELEASE_WORKFLOW = 'release-vercel-render.yml';
+const PRIVILEGED_PRODUCTION_WORKFLOWS = new Set(['deploy-production.yml', 'prod-migration.yml', VERCEL_RENDER_RELEASE_WORKFLOW]);
 const DISPOSABLE_ACTION = './.github/actions/disposable-postgres';
 const MUTATING_PRISMA = /\bprisma\s+(migrate\s+(deploy|resolve|reset|dev)|db\s+(push|execute))\b/;
 const SUPABASE_MUTATING = /\bsupabase\s+(db\s+(push|reset)|migration\s+up|link)\b/;
@@ -181,6 +182,27 @@ function checkWorkflow(name, rawText) {
     if (/docker\s+push|\bdocker\/login|ghcr\.io|dockerhub/i.test(text)) fail('production release must not publish to an unapproved registry');
     if (/workflow_run|^\s{2}(?:push|pull_request|schedule):/m.test(text)) fail('production release/deploy must not have an automatic deployment trigger');
     if (/prisma\s+migrate\s+deploy/.test(text)) fail('application deployment workflow must keep database migration separate');
+  } else if (name === VERCEL_RENDER_RELEASE_WORKFLOW) {
+    if (on.length !== 1 || on[0] !== 'workflow_dispatch') fail('Vercel/Render production release must be triggered by workflow_dispatch only');
+    for (const input of ['approved_commit', 'authorization_reference']) {
+      if (!new RegExp(`^ {6}${input}:\\s*$`, 'm').test(text)) fail(`Vercel/Render production release must require the ${input} dispatch input`);
+    }
+    if (!/if:\s*github\.ref == 'refs\/heads\/develop'/.test(text)) fail('Vercel/Render release must be restricted to develop');
+    if (!/APPROVED_COMMIT/.test(text) || !/GITHUB_SHA/.test(text) || !/40-character|full lowercase/.test(text)) fail('Vercel/Render release must validate the full approved source SHA against the run SHA');
+    if (!/electrohub-production-deploy/.test(text)) fail('Vercel/Render production jobs must use the protected production environment');
+    if (!/cancel-in-progress:\s*false/.test(text) || !/group:\s*electrohub-production-release-deploy/.test(text)) fail('Vercel/Render release must serialize deployments without cancelling an in-flight release');
+    if (!text.includes('Required / Quality Gate') || !text.includes('Security / NPM Audit')) fail('Vercel/Render release must run exact-SHA quality and NPM audit jobs');
+    if (!/id-token:\s*write/.test(text) || !/attestations:\s*write/.test(text) || !/packages:\s*write/.test(text)) fail('Vercel/Render provenance jobs must grant only the required OIDC, attestation and package permissions');
+    for (const required of ['actions/attest@', 'gh attestation verify', 'verify-attestation-identity.cjs', 'gh attestation trusted-root']) {
+      if (!text.includes(required)) fail(`Vercel/Render release must include trusted artifact provenance: ${required}`);
+    }
+    for (const required of ['docker buildx build', 'ghcr.io/ousamajamal003/electrohub-backend', 'image@sha256:', 'vercel deploy --prebuilt --prod', 'render-image-release.cjs apply']) {
+      if (!text.includes(required)) fail(`Vercel/Render release is missing a required exact-artifact operation: ${required}`);
+    }
+    if (!/listForRef/.test(text) || !text.includes('refs/heads/develop')) fail('Vercel/Render release must reject stale source commits');
+    if (/workflow_run|^\s{2}(?:push|pull_request|schedule):/m.test(text)) fail('Vercel/Render release must not have an automatic production trigger');
+    if (/ssh\s|scp\s|AI_PRODUCTION|AI_MODEL_ARTIFACT|prisma\s+migrate\s+deploy/.test(text)) fail('Vercel/Render release must not use VPS/AI deployment or run production migrations');
+    if (!/VERCEL_TOKEN/.test(text) || !/RENDER_API_KEY/.test(text) || !/GHCR_PULL_TOKEN/.test(text)) fail('Vercel/Render release must use the authorized provider credentials and private GHCR pull credential');
   } else if (on.some((trigger) => ['push', 'pull_request', 'schedule', 'workflow_run'].includes(trigger)) && /ELECTROHUB_[A-Z]*_(DATABASE|DIRECT)_URL/.test(text)) {
     fail('a push/PR/scheduled workflow references a shared database URL');
   }
@@ -198,7 +220,7 @@ function loadWorkflows(dir) {
     .map((name) => ({ name, text: fs.readFileSync(path.join(dir, name), 'utf8') }));
 }
 
-module.exports = { checkWorkflow, checkWorkflows, loadWorkflows, triggers, getPushBranches, MIGRATION_WORKFLOWS, PRODUCTION_RELEASE_WORKFLOW, PRIVILEGED_PRODUCTION_WORKFLOWS, SHARED_DB_SECRET };
+module.exports = { checkWorkflow, checkWorkflows, loadWorkflows, triggers, getPushBranches, MIGRATION_WORKFLOWS, PRODUCTION_RELEASE_WORKFLOW, PRIVILEGED_PRODUCTION_WORKFLOWS, VERCEL_RENDER_RELEASE_WORKFLOW, SHARED_DB_SECRET };
 
 if (require.main === module) {
   const dir = path.resolve(__dirname, '../workflows');

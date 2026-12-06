@@ -18,6 +18,9 @@ if (!fs.existsSync(vercelPath)) {
     if (vercel.outputDirectory !== 'apps/frontend/dist') {
       fail(`vercel.json outputDirectory must be "apps/frontend/dist", got "${vercel.outputDirectory}"`);
     }
+    if (vercel.git?.deploymentEnabled?.develop !== false) {
+      fail('vercel.json must disable automatic develop Git deployments so production uses the verified prebuilt release workflow');
+    }
     const rewrites = Array.isArray(vercel.rewrites) ? vercel.rewrites : [];
     const apiRoot = rewrites.find((r) => r.source === '/api');
     const apiWildcard = rewrites.find((r) => r.source === '/api/:path*');

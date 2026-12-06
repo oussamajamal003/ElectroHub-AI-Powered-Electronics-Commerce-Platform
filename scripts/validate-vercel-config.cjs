@@ -31,6 +31,7 @@ const checks = [
   [config.installCommand === 'npm ci', 'installCommand must be npm ci'],
   [config.buildCommand === 'npm run build --workspace=@electrohub/frontend', 'frontend workspace build command mismatch'],
   [config.outputDirectory === 'apps/frontend/dist', 'outputDirectory must be apps/frontend/dist'],
+  [config.git?.deploymentEnabled?.develop === false, 'develop Git deployments must be disabled; production deploys must use the verified prebuilt release workflow'],
   [config.devCommand === 'npm run dev --workspace=@electrohub/frontend', 'frontend workspace dev command mismatch'],
   [packageJson.workspaces?.includes('apps/frontend'), 'root workspace must include apps/frontend'],
   [apiRootRewrite >= 0, 'exact /api proxy rewrite required'],

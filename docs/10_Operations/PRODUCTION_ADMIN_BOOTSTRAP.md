@@ -19,19 +19,27 @@ This is a one-time operator procedure for a PROD project with **zero** administr
 ## Operator steps
 
 1. Complete the read-only PROD identity, region, administrator-count, migration and backup preflight. If any administrator exists, stop and use the existing owner-managed invitation flow.
-2. Confirm the approved storefront/email HTTPS origin and browser/session release gate. Confirm the exact-SHA image/release that contains the bootstrap CLI and schema.
-3. Load only the protected runtime environment and Compose interpolation file on the authorized host. Keep `ADMIN_BOOTSTRAP_ENABLED=false` in the persistent runtime template.
-4. From the repository/runtime release directory, run a one-off API container with no dependencies or published ports. Example (use the host's protected, untracked Compose env file):
+2. Confirm the approved storefront/email HTTPS origin and browser/session release gate. Check out the exact approved `develop` release SHA that contains the bootstrap CLI and schema. Do not use the obsolete Compose/VPS deployment path for the Vercel + Render production topology.
+3. Use a trusted operator workstation or approved operator host with a real interactive terminal. Obtain the complete production backend runtime environment through the organization's secret manager or another approved secure channel. Do not put values in chat, source control, shell command history, a local `.env` file, or CI output. Confirm both database URLs and all Supabase identifiers resolve to `yepfgjehdstlxbpespun`; the existing CLI rejects a different target. `FRONTEND_URL` and `COMMERCE_EMAIL_ORIGIN` must be the approved canonical HTTPS frontend origin. Keep `ADMIN_BOOTSTRAP_ENABLED=false` in persistent provider configuration; set it to `true` only in the short-lived operator process.
+4. In that checkout, install dependencies and build the existing CLI. Prisma generation and TypeScript compilation do not run a migration. Example PowerShell commands:
 
-   ```sh
-   docker compose -f infrastructure/production/compose.yaml \
-     --env-file /etc/electrohub/compose.env \
-     run --rm --no-deps --interactive --tty \
-     -e ADMIN_BOOTSTRAP_ENABLED=true api node dist/admin-bootstrap.cli.js
+   ```powershell
+   npm ci --include=dev
+   npm run prisma:generate --workspace=@electrohub/backend
+   npm run build --workspace=@electrohub/backend
    ```
 
-   The service uses the pinned release image, the existing backend API runtime env file, and the private application network. It does not start the normal API service, publish ports, run migrations or enable payment/email/push workers.
-5. Enter the approved recipient and authorization reference only at the interactive prompts. Type the exact confirmation shown. The script prints only the invitation ID, delivery state, expiry and pinned project reference. It never prints the token, full URL, recipient, DB URL or provider error.
+   Then inject the complete production runtime environment securely into the same PowerShell process (including `NODE_ENV=production`, the approved `DATABASE_URL` and `DIRECT_URL`, `SUPABASE_URL`, `SUPABASE_PROJECT_REF`, required email settings, and the other validated backend runtime settings). Do not source any checkout-local environment file. Run the CLI with a real TTY:
+
+   ```powershell
+   $env:NODE_ENV = 'production'
+   $env:ELECTROHUB_ENV_FILES = 'none'
+   $env:ADMIN_BOOTSTRAP_ENABLED = 'true'
+   npm run admin:bootstrap --workspace=@electrohub/backend
+   ```
+
+   The CLI requires interactive prompts and rejects a non-TTY. It pins the recipient and project, requests an operator change/approval reference, and then requires the exact typed confirmation. It does not run a migration or start the normal API service. Clear the temporary `ADMIN_BOOTSTRAP_ENABLED` value immediately after the command exits.
+5. Enter the approved recipient and recorded change/approval reference only at the interactive prompts. Type the exact confirmation shown: `BOOTSTRAP yepfgjehdstlxbpespun ousamajamal003@gmail.com`. The script prints only the invitation ID, delivery state, expiry and pinned project reference. It never prints the token, full URL, recipient, DB URL or provider error. If the result is ambiguous or the process fails, do not blindly rerun it; perform a fresh read-only check for a pending or accepted bootstrap first.
 6. Confirm delivery through the recipient mailbox without forwarding or logging the invitation URL. The recipient sets their own password, then completes the required MFA enrollment. Do not send test/bulk invitations.
 7. After acceptance, verify the bootstrap audit record and Owner/MFA state using an approved read-only check. Set `ADMIN_BOOTSTRAP_ENABLED=false` again in any operator shell/environment and retain only redacted evidence. The accepted marker remains in the DB and prevents another bootstrap.
 
