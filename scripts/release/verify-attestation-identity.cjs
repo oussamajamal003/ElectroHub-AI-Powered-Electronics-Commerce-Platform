@@ -45,7 +45,19 @@ function verifyAttestationOutput(output, manifest, subjectDigest) {
       san === expectedSigner &&
       Array.isArray(result.verifiedTimestamps) && result.verifiedTimestamps.length > 0;
   });
-  if (candidates.length === 0) fail('no attestation matches the pinned repository IDs, trusted workflow, exact source SHA, run, runner, and artifact digest');
+  if (candidates.length === 0) {
+    const first = output[0]?.verificationResult;
+    const cert = first?.signature?.certificate || {};
+    const mismatches = [];
+    if (first?.statement?.predicateType !== 'https://slsa.dev/provenance/v1') mismatches.push(`predicateType=${first?.statement?.predicateType}`);
+    if (cert.issuer !== EXPECTED.issuer) mismatches.push(`issuer=${cert.issuer}`);
+    if (cert.buildSignerURI !== expectedSigner) mismatches.push(`buildSignerURI=${cert.buildSignerURI}`);
+    if (cert.buildSignerDigest !== manifest.source.sha) mismatches.push(`buildSignerDigest=${cert.buildSignerDigest}`);
+    if (cert.sourceRepositoryDigest !== `sha1:${manifest.source.sha}`) mismatches.push(`sourceRepositoryDigest=${cert.sourceRepositoryDigest}`);
+    if (cert.runInvocationURI !== expectedInvocation) mismatches.push(`runInvocationURI=${cert.runInvocationURI}`);
+    if (subjectAlternativeName(cert) !== expectedSigner) mismatches.push(`san=${subjectAlternativeName(cert)}`);
+    fail(`no attestation matches the pinned repository IDs, trusted workflow, exact source SHA, run, runner, and artifact digest (${mismatches.join(', ')})`);
+  }
   return true;
 }
 
