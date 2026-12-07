@@ -174,7 +174,7 @@ export class AdminTeamService {
     const expiresAt = new Date(now.getTime() + ADMIN_BOOTSTRAP_INVITATION_TTL_MS);
     const invitation = await prisma.$transaction(async tx => {
       // Serialize operator bootstrap issuance and acceptance without blocking normal admin invitation operations.
-      await tx.$queryRaw`SELECT pg_advisory_xact_lock(${ADMIN_BOOTSTRAP_LOCK_KEY})`;
+      await tx.$executeRaw`SELECT pg_advisory_xact_lock(${ADMIN_BOOTSTRAP_LOCK_KEY})`;
       if (await tx.user.count({ where: { role: { name: 'ADMIN' } } }) > 0) {
         throw new AppError('Initial administrator bootstrap is unavailable because an administrator already exists.', 409, 'BOOTSTRAP_UNAVAILABLE');
       }

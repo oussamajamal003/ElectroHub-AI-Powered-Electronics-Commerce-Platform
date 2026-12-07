@@ -7,6 +7,7 @@ const EXACT_ALLOWED = new Set([
   '.github/scripts/check-workflow-policy.cjs',
   '.github/workflows/release-vercel-render.yml',
   'PRE_COMMIT_AUDIT.md',
+  'apps/backend/src/services/admin-team.service.ts',
   'docs/09_Deployment/PRODUCTION_RELEASE_PROVENANCE.md',
   'docs/10_Operations/PRODUCTION_ADMIN_BOOTSTRAP.md',
   'scripts/validate-vercel-config.cjs',
