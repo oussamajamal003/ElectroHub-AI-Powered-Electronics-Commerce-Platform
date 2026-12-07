@@ -101,6 +101,7 @@ test('release workflow policy accepts the real release-vercel-render.yml', () =>
   const workflowPath = path.resolve(__dirname, '../../.github/workflows/release-vercel-render.yml');
   const raw = fs.readFileSync(workflowPath, 'utf8');
   assert.doesNotThrow(() => checkWorkflow(VERCEL_RENDER_RELEASE_WORKFLOW, raw));
+  assert.ok(raw.includes('          RELEASE_MANIFEST_PATH: release-artifacts/manifest/release-manifest.json'));
 });
 
 test('release workflow policy rejects push triggers and missing GHCR_PULL_TOKEN', () => {

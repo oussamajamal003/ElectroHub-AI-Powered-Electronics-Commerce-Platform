@@ -348,6 +348,7 @@ jobs:
           GHCR_PULL_TOKEN: ${{ secrets.GHCR_PULL_TOKEN }}
           RELEASE_SOURCE_SHA: ${{ github.sha }}
           BACKEND_IMAGE_DIGEST: ${{ needs.build-backend-image.outputs.image_digest }}
+          RELEASE_MANIFEST_PATH: release-artifacts/manifest/release-manifest.json
         run: |
           node scripts/release/render-image-release.cjs apply
           echo "Deployed image@sha256: ghcr.io/oussamajamal003/electrohub-backend@${BACKEND_IMAGE_DIGEST}"
