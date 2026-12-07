@@ -40,14 +40,23 @@ async function api(method, route, body) {
   return response.json();
 }
 
-function assertNativeProductionService(service) {
+function assertNativeProductionService(service, approvedImagePath) {
   if (service?.id !== EXPECTED.renderServiceId || service.name !== 'electrohub-api' || service.ownerId !== EXPECTED.renderOwnerId || service.type !== 'web_service') fail('Render service identity differs from the explicitly approved production API service');
-  if (service.repo !== EXPECTED_REPO || service.branch !== 'develop' || service.rootDir !== '') fail('Render Git source does not match the verified ElectroHub develop service');
   if (service.autoDeployTrigger !== 'off' && service.autoDeploy !== 'no') fail('Render automatic Git deploys must remain disabled');
   const details = service.serviceDetails || {};
-  if (details.runtime !== 'node' || details.env !== 'node' || details.url !== EXPECTED.backendOrigin || details.region !== 'singapore' || details.healthCheckPath !== '/health/ready') fail('Render native Node service runtime, origin, region or readiness path changed');
+  const imageBacked = details.runtime === 'image' || details.env === 'image';
+  if (imageBacked) {
+    const imagePrefix = `${EXPECTED.image}@sha256:`;
+    const currentDigest = service.imagePath?.startsWith(imagePrefix) ? service.imagePath.slice(imagePrefix.length) : '';
+    if (!/^[a-f0-9]{64}$/.test(currentDigest) || typeof service.registryCredential?.id !== 'string') fail('Render image-backed service does not use the approved GHCR package and registry credential');
+    if (approvedImagePath && !approvedImagePath.startsWith(imagePrefix)) fail('approved Render image path is invalid');
+  } else {
+    if (service.repo !== EXPECTED_REPO || service.branch !== 'develop' || service.rootDir !== '') fail('Render Git source does not match the verified ElectroHub develop service');
+    if (details.runtime !== 'node' || details.env !== 'node') fail('Render native Node service runtime changed');
+    if (service.image) fail('Render service is already image-backed; refusing an implicit repeat transition');
+  }
+  if (details.url !== EXPECTED.backendOrigin || details.region !== 'singapore' || details.healthCheckPath !== '/health/ready') fail('Render service origin, region or readiness path changed');
   if (details.maintenanceMode?.enabled) fail('Render service is in maintenance mode');
-  if (service.image) fail('Render service is already image-backed; refusing an implicit repeat transition');
   return service;
 }
 
@@ -96,7 +105,9 @@ async function assertRequiredRuntimeKeys() {
 }
 
 async function preflight() {
-  const service = assertNativeProductionService(await api('GET', `/services/${EXPECTED.renderServiceId}`));
+  const digest = process.env.BACKEND_IMAGE_DIGEST;
+  const approvedImagePath = digest ? `${EXPECTED.image}@${digest}` : undefined;
+  const service = assertNativeProductionService(await api('GET', `/services/${EXPECTED.renderServiceId}`), approvedImagePath);
   const envKeys = await assertRequiredRuntimeKeys();
   console.log(`Render preflight passed for ${service.id}; preserving ${envKeys.length} existing runtime variables by omitting env fields from the update.`);
   return { serviceId: service.id, environmentVariableCount: envKeys.length };
@@ -112,7 +123,7 @@ async function applyImageRelease() {
   const token = process.env.GHCR_PULL_TOKEN;
   if (!username || !token) fail('Render GHCR pull credential is unavailable; service configuration was not changed');
   if (manifest.providers?.renderServiceId !== EXPECTED.renderServiceId || manifest.providers?.renderOwnerId !== EXPECTED.renderOwnerId || manifest.artifacts.backend.image !== EXPECTED.image) fail('release manifest targets a different Render service or image');
-  const previousService = assertNativeProductionService(await api('GET', `/services/${EXPECTED.renderServiceId}`));
+  const previousService = assertNativeProductionService(await api('GET', `/services/${EXPECTED.renderServiceId}`), imagePath);
   const previousEnvKeys = await assertRequiredRuntimeKeys();
 
   // Unique immutable registry credential; the service is not changed until it is created successfully.

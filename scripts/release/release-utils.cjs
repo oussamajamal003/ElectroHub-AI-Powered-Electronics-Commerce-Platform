@@ -96,7 +96,9 @@ function buildRenderImagePatch({ imagePath, registryCredentialId, ownerId }) {
 
 function assertRenderImageService(service, imagePath, registryCredentialId) {
   if (service?.id !== EXPECTED.renderServiceId || service?.name !== 'electrohub-api' || service?.ownerId !== EXPECTED.renderOwnerId) fail('Render response changed the pinned service identity');
-  if (service?.serviceDetails?.runtime !== 'image' || service?.image?.imagePath !== imagePath || service?.image?.registryCredentialId !== registryCredentialId) fail('Render did not retain the approved digest-pinned image configuration');
+  const actualImagePath = service?.imagePath ?? service?.image?.imagePath;
+  const actualCredentialId = service?.registryCredential?.id ?? service?.image?.registryCredentialId;
+  if (service?.serviceDetails?.runtime !== 'image' || actualImagePath !== imagePath || actualCredentialId !== registryCredentialId) fail('Render did not retain the approved digest-pinned image configuration');
   if (service?.serviceDetails?.healthCheckPath !== '/health/ready' || service?.serviceDetails?.url !== EXPECTED.backendOrigin || service?.serviceDetails?.region !== 'singapore') fail('Render service health, origin, or region changed unexpectedly');
   return service;
 }

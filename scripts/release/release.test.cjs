@@ -12,8 +12,8 @@ const { verifyAttestationOutput } = require('./verify-attestation-identity.cjs')
 const { verifyBackendImage } = require('./verify-backend-image.cjs');
 const { assertReleaseScope } = require('./check-release-scope.cjs');
 const { verifyDeploymentFiles } = require('./verify-vercel-deployment.cjs');
-const { assertRegistryCredential } = require('./render-image-release.cjs');
-const { EXPECTED } = require('./release-utils.cjs');
+const { assertNativeProductionService, assertRegistryCredential } = require('./render-image-release.cjs');
+const { EXPECTED, assertRenderImageService } = require('./release-utils.cjs');
 
 const VALID_SHA = 'a'.repeat(40);
 const OTHER_SHA = 'b'.repeat(40);
@@ -213,5 +213,51 @@ test('assertRegistryCredential validates Render response fields without requirin
   assert.throws(
     () => assertRegistryCredential({ ...credential, registry: 'DOCKER' }, credential.name, credential.username),
     /required GHCR registry credential fields/
+  );
+});
+
+test('assertRenderImageService accepts Render API root-level image configuration', () => {
+  const imagePath = `${EXPECTED.image}@${VALID_DIGEST}`;
+  const service = {
+    id: EXPECTED.renderServiceId,
+    name: 'electrohub-api',
+    ownerId: EXPECTED.renderOwnerId,
+    imagePath,
+    registryCredential: { id: 'rgc-12345' },
+    serviceDetails: {
+      runtime: 'image',
+      healthCheckPath: '/health/ready',
+      url: EXPECTED.backendOrigin,
+      region: 'singapore',
+    },
+  };
+
+  assert.equal(assertRenderImageService(service, imagePath, 'rgc-12345'), service);
+});
+
+test('assertNativeProductionService allows retrying an explicitly GHCR image-backed release service', () => {
+  const service = {
+    id: EXPECTED.renderServiceId,
+    name: 'electrohub-api',
+    ownerId: EXPECTED.renderOwnerId,
+    type: 'web_service',
+    autoDeploy: 'no',
+    autoDeployTrigger: 'off',
+    imagePath: `${EXPECTED.image}@${VALID_DIGEST}`,
+    registryCredential: { id: 'rgc-12345' },
+    serviceDetails: {
+      runtime: 'image',
+      env: 'image',
+      url: EXPECTED.backendOrigin,
+      region: 'singapore',
+      healthCheckPath: '/health/ready',
+      maintenanceMode: { enabled: false },
+    },
+  };
+
+  assert.equal(assertNativeProductionService(service, `${EXPECTED.image}@${VALID_DIGEST}`), service);
+  assert.throws(
+    () => assertNativeProductionService({ ...service, imagePath: 'ghcr.io/other/image@sha256:' + 'f'.repeat(64) }, `${EXPECTED.image}@${VALID_DIGEST}`),
+    /approved GHCR package/
   );
 });
