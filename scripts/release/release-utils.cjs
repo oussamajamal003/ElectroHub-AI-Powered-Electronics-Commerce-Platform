@@ -124,7 +124,11 @@ function flattenDeploymentTree(tree) {
 function compareStaticFiles(expectedFiles, actualFiles) {
   const expected = new Map(expectedFiles.map((file) => [file.path, file.sha256]));
   const actual = new Map(actualFiles.map((file) => [file.path, file.sha256]));
-  if (expected.size !== actual.size) fail('Vercel deployed static file count differs from the attested artifact');
+  if (expected.size !== actual.size) {
+    const unexpected = [...actual.keys()].filter((filePath) => !expected.has(filePath)).slice(0, 5);
+    const missing = [...expected.keys()].filter((filePath) => !actual.has(filePath)).slice(0, 5);
+    fail(`Vercel deployed static file count differs from the attested artifact (expected=${expected.size}, actual=${actual.size}, unexpected=${unexpected.join('|') || 'none'}, missing=${missing.join('|') || 'none'})`);
+  }
   for (const [filePath, digest] of expected) {
     if (actual.get(filePath) !== digest) fail(`Vercel deployed file differs from the attested artifact: ${filePath}`);
   }

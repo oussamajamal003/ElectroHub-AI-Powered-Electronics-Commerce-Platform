@@ -190,7 +190,7 @@ test('verifyDeploymentFiles separates attested config from static files', () => 
   assert.equal(verifyDeploymentFiles(manifest, actualFiles), 1);
   assert.throws(
     () => verifyDeploymentFiles(manifest, [...actualFiles, { path: 'unexpected.js', sha256: 'f'.repeat(64) }]),
-    /static file count differs/
+    /static file count differs.*unexpected=unexpected\.js/
   );
   assert.throws(
     () => verifyDeploymentFiles(manifest, [{ ...actualFiles[0] }, { path: 'config.json', sha256: 'b'.repeat(64) }]),
