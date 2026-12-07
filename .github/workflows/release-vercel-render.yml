@@ -345,6 +345,7 @@ jobs:
       - name: Switch Render service to digest-pinned GHCR image and verify health
         env:
           RENDER_API_KEY: ${{ secrets.RENDER_API_KEY }}
+          GHCR_PULL_USERNAME: ${{ github.repository_owner }}
           GHCR_PULL_TOKEN: ${{ secrets.GHCR_PULL_TOKEN }}
           RELEASE_SOURCE_SHA: ${{ github.sha }}
           BACKEND_IMAGE_DIGEST: ${{ needs.build-backend-image.outputs.image_digest }}
