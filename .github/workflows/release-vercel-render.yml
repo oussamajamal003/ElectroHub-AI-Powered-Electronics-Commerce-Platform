@@ -324,7 +324,15 @@ jobs:
           vercel pull --yes --environment=production --token="${VERCEL_TOKEN}"
           mkdir -p .vercel
           cp -r release-artifacts/frontend/.vercel/output .vercel/output
-          vercel deploy --prebuilt --prod --yes --token="${VERCEL_TOKEN}" > vercel-deploy-url.txt
+          MANIFEST_SHA256="$(sha256sum release-artifacts/manifest/release-manifest.json | awk '{print $1}')"
+          FRONTEND_ARCHIVE_SHA256="$(sha256sum release-artifacts/frontend/frontend-output.tar.gz | awk '{print $1}')"
+          vercel deploy --prebuilt --prod --yes --token="${VERCEL_TOKEN}" \
+            -m "release_source_sha=${RELEASE_SOURCE_SHA}" \
+            -m "release_manifest_sha256=${MANIFEST_SHA256}" \
+            -m "frontend_archive_sha256=${FRONTEND_ARCHIVE_SHA256}" \
+            -m "backend_image_digest=${BACKEND_IMAGE_DIGEST}" \
+            -m "workflow_run_id=${{ github.run_id }}" \
+            > vercel-deploy-url.txt
           DEPLOY_URL="$(tail -n 1 vercel-deploy-url.txt | tr -d '[:space:]')"
           VERCEL_DEPLOYMENT_ID="$(vercel inspect "${DEPLOY_URL}" --token="${VERCEL_TOKEN}" --json | node -e "const d=JSON.parse(require('fs').readFileSync(0,'utf8')); console.log(d.id)")"
           VERCEL_DEPLOYMENT_ID="${VERCEL_DEPLOYMENT_ID}" \
