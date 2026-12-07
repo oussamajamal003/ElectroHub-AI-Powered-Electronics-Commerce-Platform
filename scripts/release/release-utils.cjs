@@ -103,6 +103,12 @@ function assertRenderImageService(service, imagePath, registryCredentialId) {
   return service;
 }
 
+function assertRenderLiveDeployment(deploy, imagePath) {
+  if (deploy?.status !== 'live') fail(`Render digest-pinned deploy did not become live (status=${deploy?.status || 'unknown'})`);
+  if (deploy?.image?.ref !== imagePath || !/^sha256:[a-f0-9]{64}$/.test(deploy?.image?.sha || '')) fail('Render live deployment does not report the exact approved image reference and a valid resolved image digest');
+  return deploy;
+}
+
 function flattenDeploymentTree(tree) {
   if (!Array.isArray(tree)) fail('Vercel deployment file listing must be an array');
   const result = [];
@@ -142,6 +148,7 @@ module.exports = {
   assertDigest,
   assertReleaseManifest,
   assertRenderImageService,
+  assertRenderLiveDeployment,
   buildRenderImagePatch,
   compareStaticFiles,
   flattenDeploymentTree,

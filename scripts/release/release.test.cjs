@@ -13,7 +13,7 @@ const { verifyBackendImage } = require('./verify-backend-image.cjs');
 const { assertReleaseScope } = require('./check-release-scope.cjs');
 const { verifyDeploymentFiles } = require('./verify-vercel-deployment.cjs');
 const { assertNativeProductionService, assertRegistryCredential } = require('./render-image-release.cjs');
-const { EXPECTED, assertRenderImageService } = require('./release-utils.cjs');
+const { EXPECTED, assertRenderImageService, assertRenderLiveDeployment } = require('./release-utils.cjs');
 
 const VALID_SHA = 'a'.repeat(40);
 const OTHER_SHA = 'b'.repeat(40);
@@ -233,6 +233,24 @@ test('assertRenderImageService accepts Render API root-level image configuration
   };
 
   assert.equal(assertRenderImageService(service, imagePath, 'rgc-12345'), service);
+});
+
+test('assertRenderLiveDeployment checks pinned index reference and resolved platform digest', () => {
+  const imagePath = `${EXPECTED.image}@${VALID_DIGEST}`;
+  const deploy = {
+    status: 'live',
+    image: { ref: imagePath, sha: `sha256:${'d'.repeat(64)}` },
+  };
+
+  assert.equal(assertRenderLiveDeployment(deploy, imagePath), deploy);
+  assert.throws(
+    () => assertRenderLiveDeployment({ ...deploy, image: { ...deploy.image, ref: `${EXPECTED.image}@${'sha256:' + 'e'.repeat(64)}` } }, imagePath),
+    /exact approved image reference/
+  );
+  assert.throws(
+    () => assertRenderLiveDeployment({ ...deploy, image: { ...deploy.image, sha: 'not-a-digest' } }, imagePath),
+    /valid resolved image digest/
+  );
 });
 
 test('assertNativeProductionService allows retrying an explicitly GHCR image-backed release service', () => {

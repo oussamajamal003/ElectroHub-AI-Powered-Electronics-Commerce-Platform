@@ -5,6 +5,7 @@ const { isDeepStrictEqual } = require('node:util');
 const {
   EXPECTED,
   assertRenderImageService,
+  assertRenderLiveDeployment,
   buildRenderImagePatch,
 } = require('./release-utils.cjs');
 
@@ -171,8 +172,7 @@ async function applyImageRelease() {
     if (current.status === 'live' || current.status === 'build_failed' || current.status === 'update_failed' || current.status === 'canceled') break;
     await sleep(10_000);
   }
-  if (current.status !== 'live') fail(`Render digest-pinned deploy did not become live (status=${current.status || 'unknown'})`);
-  if (current.image?.ref !== imagePath || current.image?.sha !== manifest.artifacts.backend.digest) fail('Render live deployment does not report the exact approved image reference and digest');
+  assertRenderLiveDeployment(current, imagePath);
   assertRenderImageService(await api('GET', `/services/${EXPECTED.renderServiceId}`), imagePath, credential.id);
   const health = await fetch(`${EXPECTED.backendOrigin}/health/ready`, { signal: AbortSignal.timeout(20_000) });
   if (!health.ok) fail(`Render production readiness endpoint returned HTTP ${health.status}`);
