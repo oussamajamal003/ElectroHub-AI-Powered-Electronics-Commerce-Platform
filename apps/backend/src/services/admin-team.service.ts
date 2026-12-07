@@ -283,7 +283,7 @@ export class AdminTeamService {
       const invitation = rows[0];
       if (!invitation || invitation.status !== AdminInvitationStatus.PENDING || invitation.expiresAt <= new Date()) throw unavailable();
       if (invitation.isBootstrap) {
-        await tx.$queryRaw`SELECT pg_advisory_xact_lock(${ADMIN_BOOTSTRAP_LOCK_KEY})`;
+        await tx.$executeRaw`SELECT pg_advisory_xact_lock(${ADMIN_BOOTSTRAP_LOCK_KEY})`;
         const existingAdmin = await tx.user.count({ where: { role: { name: 'ADMIN' } } });
         const existingOwner = await tx.adminAccountSecurity.count({ where: { isOwner: true } });
         const earlierBootstrap = await tx.adminInvitation.findFirst({ where: { isBootstrap: true, status: AdminInvitationStatus.ACCEPTED,
