@@ -325,7 +325,12 @@ jobs:
           mkdir -p .vercel
           cp -r release-artifacts/frontend/.vercel/output .vercel/output
           vercel deploy --prebuilt --prod --yes --token="${VERCEL_TOKEN}" > vercel-deploy-url.txt
-          node scripts/release/verify-vercel-deployment.cjs "$(cat vercel-deploy-url.txt)" release-artifacts/manifest/release-manifest.json
+          DEPLOY_URL="$(tail -n 1 vercel-deploy-url.txt | tr -d '[:space:]')"
+          VERCEL_DEPLOYMENT_ID="$(vercel inspect "${DEPLOY_URL}" --token="${VERCEL_TOKEN}" --json | node -e "const d=JSON.parse(require('fs').readFileSync(0,'utf8')); console.log(d.id)")"
+          VERCEL_DEPLOYMENT_ID="${VERCEL_DEPLOYMENT_ID}" \
+          VERCEL_TEAM_ID="team_rUi7264oUyxwCl1dLUGwGt5U" \
+          RELEASE_MANIFEST_PATH="release-artifacts/manifest/release-manifest.json" \
+          node scripts/release/verify-vercel-deployment.cjs
 
       - name: Switch Render service to digest-pinned GHCR image and verify health
         env:
