@@ -183,17 +183,17 @@ test('verifyDeploymentFiles separates attested config from static files', () => 
   manifest.artifacts.frontend.configSha256 = 'a'.repeat(64);
   const staticFile = manifest.artifacts.frontend.files[0];
   const actualFiles = [
-    { path: staticFile.path, sha256: staticFile.sha256 },
-    { path: 'config.json', sha256: manifest.artifacts.frontend.configSha256 },
+    { path: `src/.vercel/output/static/${staticFile.path}`, sha256: staticFile.sha256 },
+    { path: 'src/.vercel/output/config.json', sha256: manifest.artifacts.frontend.configSha256 },
   ];
 
   assert.equal(verifyDeploymentFiles(manifest, actualFiles), 1);
   assert.throws(
-    () => verifyDeploymentFiles(manifest, [...actualFiles, { path: 'unexpected.js', sha256: 'f'.repeat(64) }]),
+    () => verifyDeploymentFiles(manifest, [...actualFiles, { path: 'src/.vercel/output/static/unexpected.js', sha256: 'f'.repeat(64) }]),
     /static file count differs.*unexpected=unexpected\.js/
   );
   assert.throws(
-    () => verifyDeploymentFiles(manifest, [{ ...actualFiles[0] }, { path: 'config.json', sha256: 'b'.repeat(64) }]),
+    () => verifyDeploymentFiles(manifest, [{ ...actualFiles[0] }, { path: 'src/.vercel/output/config.json', sha256: 'b'.repeat(64) }]),
     /configuration differs/
   );
 });

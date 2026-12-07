@@ -7,12 +7,18 @@ const { EXPECTED, assertReleaseManifest, compareStaticFiles, flattenDeploymentTr
 function fail(message) { throw new Error(message); }
 
 function verifyDeploymentFiles(manifest, actualFiles) {
-  const configFiles = actualFiles.filter((file) => file.path === 'config.json');
+  const configPaths = new Set(['config.json', 'src/.vercel/output/config.json']);
+  const configFiles = actualFiles.filter((file) => configPaths.has(file.path));
   if (configFiles.length > 1) fail('Vercel deployment contains duplicate Build Output API configuration files');
   if (configFiles.length === 1 && configFiles[0].sha256 !== manifest.artifacts.frontend.configSha256) {
     fail('Vercel deployment Build Output API configuration differs from the attested artifact');
   }
-  const staticFiles = actualFiles.filter((file) => file.path !== 'config.json');
+  const staticPrefix = 'src/.vercel/output/static/';
+  const staticFiles = actualFiles
+    .filter((file) => !configPaths.has(file.path))
+    .map((file) => file.path.startsWith(staticPrefix)
+      ? { ...file, path: file.path.slice(staticPrefix.length) }
+      : file);
   compareStaticFiles(manifest.artifacts.frontend.files, staticFiles);
   return staticFiles.length;
 }
