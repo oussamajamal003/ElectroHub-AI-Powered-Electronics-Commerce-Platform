@@ -6,6 +6,17 @@ const { EXPECTED, assertReleaseManifest, compareStaticFiles, flattenDeploymentTr
 
 function fail(message) { throw new Error(message); }
 
+function verifyDeploymentFiles(manifest, actualFiles) {
+  const configFiles = actualFiles.filter((file) => file.path === 'config.json');
+  if (configFiles.length > 1) fail('Vercel deployment contains duplicate Build Output API configuration files');
+  if (configFiles.length === 1 && configFiles[0].sha256 !== manifest.artifacts.frontend.configSha256) {
+    fail('Vercel deployment Build Output API configuration differs from the attested artifact');
+  }
+  const staticFiles = actualFiles.filter((file) => file.path !== 'config.json');
+  compareStaticFiles(manifest.artifacts.frontend.files, staticFiles);
+  return staticFiles.length;
+}
+
 async function requestJson(url, token) {
   const response = await fetch(url, { headers: { Authorization: `Bearer ${token}`, Accept: 'application/json' } });
   if (!response.ok) throw new Error(`Vercel API request failed with HTTP ${response.status}`);
@@ -45,8 +56,8 @@ async function verifyVercelDeployment({ deploymentId, token, teamId, manifest })
     }));
     actualFiles.push(...contents);
   }
-  compareStaticFiles(manifest.artifacts.frontend.files, actualFiles);
-  return { deploymentId: deployment.id, url: deployment.url, fileCount: actualFiles.length, projectId: deployment.projectId, readyState: deployment.readyState };
+  const fileCount = verifyDeploymentFiles(manifest, actualFiles);
+  return { deploymentId: deployment.id, url: deployment.url, fileCount, projectId: deployment.projectId, readyState: deployment.readyState };
 }
 
 if (require.main === module) {
@@ -63,4 +74,4 @@ if (require.main === module) {
     .catch((error) => { console.error(error.message); process.exitCode = 1; });
 }
 
-module.exports = { verifyVercelDeployment };
+module.exports = { verifyDeploymentFiles, verifyVercelDeployment };

@@ -11,6 +11,7 @@ const { checkWorkflow, VERCEL_RENDER_RELEASE_WORKFLOW } = require('../../.github
 const { verifyAttestationOutput } = require('./verify-attestation-identity.cjs');
 const { verifyBackendImage } = require('./verify-backend-image.cjs');
 const { assertReleaseScope } = require('./check-release-scope.cjs');
+const { verifyDeploymentFiles } = require('./verify-vercel-deployment.cjs');
 const { EXPECTED } = require('./release-utils.cjs');
 
 const VALID_SHA = 'a'.repeat(40);
@@ -175,4 +176,24 @@ test('verifyBackendImage accepts matching OCI index and rejects tampered manifes
 
 test('assertReleaseScope rejects invalid SHA formats', () => {
   assert.throws(() => assertReleaseScope('not-a-sha'), /40-character SHA/);
+});
+
+test('verifyDeploymentFiles separates attested config from static files', () => {
+  const manifest = makeValidManifest();
+  manifest.artifacts.frontend.configSha256 = 'a'.repeat(64);
+  const staticFile = manifest.artifacts.frontend.files[0];
+  const actualFiles = [
+    { path: staticFile.path, sha256: staticFile.sha256 },
+    { path: 'config.json', sha256: manifest.artifacts.frontend.configSha256 },
+  ];
+
+  assert.equal(verifyDeploymentFiles(manifest, actualFiles), 1);
+  assert.throws(
+    () => verifyDeploymentFiles(manifest, [...actualFiles, { path: 'unexpected.js', sha256: 'f'.repeat(64) }]),
+    /static file count differs/
+  );
+  assert.throws(
+    () => verifyDeploymentFiles(manifest, [{ ...actualFiles[0] }, { path: 'config.json', sha256: 'b'.repeat(64) }]),
+    /configuration differs/
+  );
 });
