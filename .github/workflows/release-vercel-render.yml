@@ -320,7 +320,7 @@ jobs:
           RELEASE_SOURCE_SHA: ${{ github.sha }}
           BACKEND_IMAGE_DIGEST: ${{ needs.build-backend-image.outputs.image_digest }}
         run: |
-          npm install -g vercel@41.4.0
+          npm install -g vercel@latest
           vercel pull --yes --environment=production --token="${VERCEL_TOKEN}"
           mkdir -p .vercel
           cp -r release-artifacts/frontend/.vercel/output .vercel/output
