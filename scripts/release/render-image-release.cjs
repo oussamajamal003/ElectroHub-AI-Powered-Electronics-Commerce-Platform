@@ -13,6 +13,13 @@ const EXPECTED_REPO = `https://github.com/${EXPECTED.repository}`;
 
 function fail(message) { throw new Error(message); }
 
+function assertRegistryCredential(credential, expectedName, username) {
+  if (typeof credential?.id !== 'string' || credential.id.length === 0 || credential.name !== expectedName || credential.registry !== 'GITHUB' || credential.username !== username) {
+    fail('Render did not confirm the required GHCR registry credential fields');
+  }
+  return credential;
+}
+
 async function api(method, route, body) {
   const token = process.env.RENDER_API_KEY;
   if (!token) fail('Render API credential is unavailable');
@@ -109,14 +116,27 @@ async function applyImageRelease() {
   const previousEnvKeys = await assertRequiredRuntimeKeys();
 
   // Unique immutable registry credential; the service is not changed until it is created successfully.
-  const credential = await api('POST', '/registrycredentials', {
+  const credentialName = `electrohub-prod-ghcr-${manifest.workflow.runId}`;
+  const responseCredential = await api('POST', '/registrycredentials', {
     registry: 'GITHUB',
-    name: `electrohub-prod-ghcr-${manifest.workflow.runId}`,
+    name: credentialName,
     username,
     authToken: token,
     ownerId: EXPECTED.renderOwnerId,
   });
-  if (!credential?.id || credential.ownerId !== EXPECTED.renderOwnerId || credential.registry !== 'GITHUB' || credential.username !== username) fail('Render did not confirm the newly created package-scoped GHCR credential');
+  let credential;
+  try {
+    credential = assertRegistryCredential(responseCredential, credentialName, username);
+  } catch (error) {
+    if (typeof responseCredential?.id === 'string' && responseCredential.id.length > 0) {
+      try {
+        await api('DELETE', `/registrycredentials/${encodeURIComponent(responseCredential.id)}`);
+      } catch (cleanupError) {
+        throw new Error(`${error.message}; failed to remove the unverified Render registry credential (${cleanupError.message})`);
+      }
+    }
+    throw error;
+  }
   const patch = buildRenderImagePatch({ imagePath, registryCredentialId: credential.id, ownerId: EXPECTED.renderOwnerId });
   let updated;
   try {
@@ -158,4 +178,4 @@ if (require.main === module) {
   operation().catch((error) => { console.error(error.message); process.exitCode = 1; });
 }
 
-module.exports = { applyImageRelease, assertNativeProductionService, assertServiceConfigurationPreserved, parseEnvVarsResponse, preflight, preservedServiceConfiguration };
+module.exports = { applyImageRelease, assertNativeProductionService, assertRegistryCredential, assertServiceConfigurationPreserved, parseEnvVarsResponse, preflight, preservedServiceConfiguration };

@@ -12,6 +12,7 @@ const { verifyAttestationOutput } = require('./verify-attestation-identity.cjs')
 const { verifyBackendImage } = require('./verify-backend-image.cjs');
 const { assertReleaseScope } = require('./check-release-scope.cjs');
 const { verifyDeploymentFiles } = require('./verify-vercel-deployment.cjs');
+const { assertRegistryCredential } = require('./render-image-release.cjs');
 const { EXPECTED } = require('./release-utils.cjs');
 
 const VALID_SHA = 'a'.repeat(40);
@@ -197,5 +198,20 @@ test('verifyDeploymentFiles separates attested config from static files', () => 
   assert.throws(
     () => verifyDeploymentFiles(manifest, [{ ...actualFiles[0] }, { path: 'src/.vercel/output/config.json', sha256: 'b'.repeat(64) }]),
     /configuration differs/
+  );
+});
+
+test('assertRegistryCredential validates Render response fields without requiring omitted ownerId', () => {
+  const credential = {
+    id: 'rc-12345',
+    name: 'electrohub-prod-ghcr-123456',
+    registry: 'GITHUB',
+    username: 'oussamajamal003',
+  };
+
+  assert.equal(assertRegistryCredential(credential, credential.name, credential.username), credential);
+  assert.throws(
+    () => assertRegistryCredential({ ...credential, registry: 'DOCKER' }, credential.name, credential.username),
+    /required GHCR registry credential fields/
   );
 });
