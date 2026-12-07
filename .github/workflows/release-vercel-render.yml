@@ -322,7 +322,7 @@ jobs:
         run: |
           mkdir -p .vercel
           cp -r release-artifacts/frontend/.vercel/output .vercel/output
-          npx vercel deploy --prebuilt --prod --yes --scope team_rUi7264oUyxwCl1dLUGwGt5U --token="${VERCEL_TOKEN}" > vercel-deploy-url.txt
+          npx vercel@41.4.0 deploy --prebuilt --prod --yes --token="${VERCEL_TOKEN}" > vercel-deploy-url.txt
           node scripts/release/verify-vercel-deployment.cjs "$(cat vercel-deploy-url.txt)" release-artifacts/manifest/release-manifest.json
 
       - name: Switch Render service to digest-pinned GHCR image and verify health
