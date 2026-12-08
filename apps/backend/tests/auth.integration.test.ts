@@ -128,7 +128,10 @@ describe('1. Customer Registration — POST /api/auth/register', () => {
       .send(testCustomer);
 
     expect(res.status).toBe(409);
-    expect(res.body.error).toBe('Email already registered');
+    expect(res.body.error).toEqual({
+      code: 'EMAIL_ALREADY_REGISTERED',
+      message: 'An account with this email already exists. Please sign in or use the password recovery option.',
+    });
   }, 30000);
 
   it('1c. Returns 400 for missing required fields', async () => {
@@ -618,7 +621,7 @@ describe('10. Task 02.4-B: OTP Expiration (60s) and Registration Email Delivery 
         lastName: 'Attempt',
       });
     expect(duplicateRes.status).toBe(409);
-    expect(duplicateRes.body.error).toBe('Email already registered');
+    expect(duplicateRes.body.error).toMatchObject({ code: 'EMAIL_ALREADY_REGISTERED' });
 
     // Ensure only 1 user exists
     const userCount = await prisma.user.count({ where: { email: failureTestEmail } });

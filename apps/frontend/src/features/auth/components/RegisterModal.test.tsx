@@ -57,7 +57,9 @@ describe('RegisterModal', () => {
   });
 
   it('shows error if registration fails', async () => {
-    const mockRegister = vi.fn().mockRejectedValue(new ApiError(409, 'Email already registered'));
+    const mockRegister = vi.fn().mockRejectedValue(new ApiError(409,
+      'An account with this email already exists. Please sign in or use the password recovery option.',
+      { error: { code: 'EMAIL_ALREADY_REGISTERED' } }, 'EMAIL_ALREADY_REGISTERED'));
     const mockOnOpenChange = vi.fn();
     
     (useAuth as any).mockReturnValue({
@@ -84,9 +86,10 @@ describe('RegisterModal', () => {
     fireEvent.click(submitButton);
 
     await waitFor(() => {
-      expect(screen.getByText(/Customer registration cannot create an administrator account/i)).toBeInTheDocument();
+      expect(screen.getByText('An account with this email already exists. Please sign in or use the password recovery option.')).toBeInTheDocument();
     });
-    expect(screen.getByRole('link', { name: 'Go to Admin sign-in' })).toHaveAttribute('href', '/admin/login');
+    expect(screen.queryByRole('link', { name: 'Go to Admin sign-in' })).not.toBeInTheDocument();
+    expect(screen.queryByText(/administrator|Admin Portal/i)).not.toBeInTheDocument();
     
     // Modal remains open
     expect(mockOnOpenChange).not.toHaveBeenCalled();

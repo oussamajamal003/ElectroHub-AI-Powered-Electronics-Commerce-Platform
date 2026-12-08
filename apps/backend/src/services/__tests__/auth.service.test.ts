@@ -17,6 +17,7 @@ vi.mock('../../lib/prisma.js', () => ({
   prisma: {
     user: {
       findUnique: vi.fn(),
+      findFirst: vi.fn(),
       create: vi.fn(),
       update: vi.fn(),
     },
@@ -27,6 +28,7 @@ vi.mock('../../lib/prisma.js', () => ({
       findUnique: vi.fn(),
       create: vi.fn(),
     },
+    adminInvitation: { findFirst: vi.fn() },
     refreshToken: {
       create: vi.fn(),
       findFirst: vi.fn(),
@@ -90,7 +92,8 @@ describe('AuthService', () => {
 
   describe('registerCustomer', () => {
     it('should register a new customer successfully', async () => {
-      vi.mocked(prisma.user.findUnique).mockResolvedValueOnce(null); // User does not exist
+      vi.mocked(prisma.user.findFirst).mockResolvedValue(null);
+      vi.mocked(prisma.adminInvitation.findFirst).mockResolvedValue(null);
       vi.mocked(prisma.role.findUnique).mockResolvedValueOnce({ id: 'role-1', name: 'CUSTOMER', description: '', createdAt: new Date(), updatedAt: new Date() });
       
       const mockUser = {
@@ -125,21 +128,30 @@ describe('AuthService', () => {
       expect(prisma.pendingRegistration.upsert).toHaveBeenCalledTimes(1);
     });
 
-    it('should throw if email already registered', async () => {
-      vi.mocked(prisma.user.findUnique).mockResolvedValueOnce({
-        id: '11111111-1111-4111-8111-111111111111',
-        email: 'test@example.com',
-        firstName: 'John',
-        lastName: 'Doe',
-        passwordHash: 'hashedpassword',
-        roleId: 'role-1',
-        isActive: true,
-        createdAt: new Date(),
-        updatedAt: new Date(),
-        role: { id: 'role-1', name: 'CUSTOMER', description: '', createdAt: new Date(), updatedAt: new Date() }
-      } as unknown as User);
+    it('rejects an existing customer or administrator with the same role-neutral registration conflict', async () => {
+      vi.mocked(prisma.user.findFirst).mockResolvedValueOnce({ id: 'existing-user' } as never);
+      vi.mocked(prisma.user.findFirst).mockResolvedValueOnce(null);
+      vi.mocked(prisma.adminInvitation.findFirst).mockResolvedValue(null);
+      await expect(authService.registerCustomer(' Test@Example.com ', 'password123', 'John', 'Doe'))
+        .rejects.toMatchObject({ statusCode: 409, code: 'EMAIL_ALREADY_REGISTERED', message: 'An account with this email already exists. Please sign in or use the password recovery option.' });
+      expect(prisma.user.findFirst).toHaveBeenCalledWith({ where: { email: { equals: 'test@example.com', mode: 'insensitive' } }, select: { id: true } });
+      expect(prisma.pendingRegistration.upsert).not.toHaveBeenCalled();
+    });
 
-      await expect(authService.registerCustomer('test@example.com', 'password123', 'John', 'Doe')).rejects.toThrow('Email already registered');
+    it('rejects pending administrator invitations without exposing invitation state', async () => {
+      vi.mocked(prisma.user.findFirst).mockResolvedValue(null);
+      vi.mocked(prisma.adminInvitation.findFirst).mockResolvedValueOnce({ id: 'pending-invitation' } as never);
+      await expect(authService.registerCustomer('INVITED@example.com', 'password123', 'John', 'Doe'))
+        .rejects.toMatchObject({ code: 'EMAIL_ALREADY_REGISTERED' });
+      expect(prisma.pendingRegistration.upsert).not.toHaveBeenCalled();
+    });
+
+    it('does not block a new customer email when no account or active invitation matches', async () => {
+      vi.mocked(prisma.user.findFirst).mockResolvedValue(null);
+      vi.mocked(prisma.adminInvitation.findFirst).mockResolvedValue(null);
+      const result = await authService.registerCustomer(' New@Example.com ', 'password123', 'John', 'Doe');
+      expect(result.requiresVerification).toBe(true);
+      expect(prisma.pendingRegistration.upsert).toHaveBeenCalledWith(expect.objectContaining({ where: { email: 'new@example.com' } }));
     });
   });
 

@@ -82,8 +82,8 @@ export const register = async (req: Request, res: Response, next: NextFunction) 
     if (error instanceof ZodError) {
       return res.status(400).json({ error: 'Validation failed', details: error.issues });
     }
-    if (error instanceof Error && error.message === 'Email already registered') {
-      return res.status(409).json({ error: 'Email already registered' });
+    if (error instanceof AppError && error.code === 'EMAIL_ALREADY_REGISTERED') {
+      return res.status(409).json({ error: { code: error.code, message: error.message } });
     }
     next(error);
   }

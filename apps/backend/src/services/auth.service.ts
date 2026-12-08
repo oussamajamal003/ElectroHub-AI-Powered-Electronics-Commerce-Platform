@@ -40,9 +40,9 @@ export class AuthService {
    */
   async registerCustomer(email: string, passwordPlain: string, firstName: string, lastName: string) {
     const normalizedEmail = normalizeEmail(email);
-    const existing = await this.repository.findUserByEmail(normalizedEmail);
-    if (existing) {
-      throw new Error('Email already registered');
+    if (await this.repository.isEmailUnavailableForCustomerRegistration(normalizedEmail)) {
+      // Keep registration conflicts uniform so this public endpoint does not disclose account roles or invitation state.
+      throw new AppError('An account with this email already exists. Please sign in or use the password recovery option.', 409, 'EMAIL_ALREADY_REGISTERED');
     }
 
     const passwordHash = await hashPassword(passwordPlain);
