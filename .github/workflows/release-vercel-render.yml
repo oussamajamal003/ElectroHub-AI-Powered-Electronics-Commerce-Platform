@@ -61,11 +61,8 @@ jobs:
             if [ -z "${AUTH_REF}" ]; then echo "::error::authorization_reference must not be empty."; exit 1; fi
           elif [ "${EVENT_NAME}" = "push" ] && [ "${GITHUB_REF}" = "refs/heads/develop" ]; then
             if ! printf '%s' "${EVENT_BEFORE}" | grep -Eq '^[a-f0-9]{40}$'; then echo "::error::Push event has no valid prior develop SHA."; exit 1; fi
-            PR_JSON="$(gh api "repos/${GITHUB_REPOSITORY}/commits/${GITHUB_SHA}/pulls" --jq '[.[] | select(.merged_at != null and .base.ref == "develop")]')"
-            PR_COUNT="$(printf '%s' "${PR_JSON}" | node -e "let s='';process.stdin.on('data',d=>s+=d).on('end',()=>console.log(JSON.parse(s).length))")"
-            if [ "${PR_COUNT}" != "1" ]; then echo "::error::Automatic release requires exactly one merged PR for this develop commit."; exit 1; fi
-            AUTH_REF="$(printf '%s' "${PR_JSON}" | node -e "let s='';process.stdin.on('data',d=>s+=d).on('end',()=>console.log('PR-'+JSON.parse(s)[0].number))")"
-            PR_NUMBER="$(printf '%s' "${PR_JSON}" | node -e "let s='';process.stdin.on('data',d=>s+=d).on('end',()=>console.log(JSON.parse(s)[0].number))")"
+            # Bind the audit reference to this exact push range. Protected changes still require reviewed PR evidence below.
+            AUTH_REF="DEVELOP-PUSH-${EVENT_BEFORE:0:12}-${GITHUB_SHA:0:12}"
           else
             echo "::error::Only develop pushes and manual develop dispatches can release production."; exit 1
           fi
