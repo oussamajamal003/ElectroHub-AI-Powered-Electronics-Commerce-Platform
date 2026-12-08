@@ -45,6 +45,7 @@ const state = vi.hoisted(() => {
       if (sql.includes('"tokenHash"')) return bootstrapAcceptanceRow ? [bootstrapAcceptanceRow] : [];
       return [{ id: 'invite-id', status: AdminInvitationStatus.PENDING, lastSentAt: row.lastSentAt ?? null, email: 'invitee@example.com' }];
     }),
+    $executeRaw: vi.fn(async () => 1),
     $transaction: vi.fn((callback: (tx: unknown) => Promise<unknown>) => {
       const next = transactionTail.then(() => callback(db));
       transactionTail = next.then(() => undefined, () => undefined);
