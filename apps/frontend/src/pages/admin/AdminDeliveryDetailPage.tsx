@@ -74,7 +74,7 @@ export function AdminDeliveryDetailPage() {
           </dl>
         </section>
         <AdminDeliveryUpdatePanel snapshot={snapshot} onLoadLatest={() => query.refetch()} />
-        {current && <AdminDeliverySimulationPanel snapshot={snapshot} />}
+        {current && !import.meta.env.PROD && <AdminDeliverySimulationPanel snapshot={snapshot} />}
         <section className={styles.card} aria-labelledby="admin-delivery-history">
           <h2 id="admin-delivery-history">Event history</h2>
           {snapshot.history.length === 0 ? <p className={styles.muted}>No delivery events recorded.</p>
