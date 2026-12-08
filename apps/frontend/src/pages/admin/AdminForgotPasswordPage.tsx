@@ -291,7 +291,7 @@ export function AdminForgotPasswordPage() {
         {stage.name === 'email' && (
           <form className={styles.form} onSubmit={submitEmail} noValidate>
             <Input id="recovery-email" name="email" label="Email address" type="email" value={email} onChange={(e) => { setEmail(e.target.value); setEmailError(''); }}
-              error={emailError} fullWidth disabled={pending} placeholder="admin@electrohub.com" autoComplete="email" autoFocus />
+              error={emailError} fullWidth disabled={pending} placeholder="Enter your email address" autoComplete="email" autoFocus />
             <Button type="submit" className={styles.submitButton} isLoading={pending}>Send verification code</Button>
             <Link className={styles.textLink} to="/admin/login">Back to sign in</Link>
           </form>

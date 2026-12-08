@@ -57,6 +57,8 @@ describe('AdminLoginPage', () => {
     expect(screen.getByRole('heading', { name: 'Sign In to Admin' })).toBeInTheDocument();
     expect(screen.getByText('Admin Portal')).toBeInTheDocument();
     expect(screen.getByLabelText(/Email Address/i)).toBeInTheDocument();
+    expect(screen.getByLabelText(/Email Address/i)).toHaveAttribute('placeholder', 'Enter your email address');
+    expect(screen.getByLabelText(/Email Address/i)).toHaveValue('');
     expect(screen.getByLabelText(/^Password/i)).toBeInTheDocument();
     expect(screen.queryByRole('button', { name: /Forgot Password/i })).not.toBeInTheDocument();
     expect(screen.getByRole('button', { name: /Sign In/i })).toBeInTheDocument();
