@@ -8,6 +8,10 @@ const EXACT_ALLOWED = new Set([
   '.github/workflows/release-vercel-render.yml',
   'PRE_COMMIT_AUDIT.md',
   'apps/backend/src/services/admin-team.service.ts',
+  'apps/backend/src/services/__tests__/admin-team.service.test.ts',
+  'apps/frontend/src/pages/admin/AdminForgotPasswordPage.tsx',
+  'apps/frontend/src/pages/admin/AdminLoginPage.test.tsx',
+  'apps/frontend/src/pages/admin/AdminLoginPage.tsx',
   'docs/09_Deployment/PRODUCTION_RELEASE_PROVENANCE.md',
   'docs/10_Operations/PRODUCTION_ADMIN_BOOTSTRAP.md',
   'scripts/validate-vercel-config.cjs',
@@ -20,13 +24,16 @@ function changedPaths(sourceSha, root = process.cwd()) {
     .split(/\r?\n/).filter(Boolean).sort();
 }
 
-function assertReleaseScope(sourceSha, root = process.cwd()) {
-  if (!/^[a-f0-9]{40}$/.test(sourceSha || '')) throw new Error('release source SHA must be a full lowercase 40-character SHA');
-  const changed = changedPaths(sourceSha, root);
+function assertReleaseScopePaths(changed) {
   const invalid = changed.filter((file) => !EXACT_ALLOWED.has(file) && !/^scripts\/release\/[A-Za-z0-9._-]+\.cjs$/.test(file));
   if (invalid.length) throw new Error(`release candidate contains out-of-scope changes: ${invalid.join(', ')}`);
   if (!changed.includes('.github/workflows/release-vercel-render.yml') || !changed.includes('vercel.json')) throw new Error('release candidate is missing the exact-SHA workflow or Vercel Git-deploy gate');
   return changed;
+}
+
+function assertReleaseScope(sourceSha, root = process.cwd()) {
+  if (!/^[a-f0-9]{40}$/.test(sourceSha || '')) throw new Error('release source SHA must be a full lowercase 40-character SHA');
+  return assertReleaseScopePaths(changedPaths(sourceSha, root));
 }
 
 if (require.main === module) {
@@ -35,4 +42,4 @@ if (require.main === module) {
   console.log(`Release scope verified against ${BASE_SHA}: ${paths.length} reviewed files.`);
 }
 
-module.exports = { BASE_SHA, EXACT_ALLOWED, assertReleaseScope, changedPaths };
+module.exports = { BASE_SHA, EXACT_ALLOWED, assertReleaseScope, assertReleaseScopePaths, changedPaths };

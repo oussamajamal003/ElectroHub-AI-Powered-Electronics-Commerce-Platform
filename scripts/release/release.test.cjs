@@ -10,7 +10,7 @@ const path = require('node:path');
 const { checkWorkflow, VERCEL_RENDER_RELEASE_WORKFLOW } = require('../../.github/scripts/check-workflow-policy.cjs');
 const { verifyAttestationOutput } = require('./verify-attestation-identity.cjs');
 const { verifyBackendImage } = require('./verify-backend-image.cjs');
-const { assertReleaseScope } = require('./check-release-scope.cjs');
+const { assertReleaseScope, assertReleaseScopePaths } = require('./check-release-scope.cjs');
 const { verifyDeploymentFiles } = require('./verify-vercel-deployment.cjs');
 const { assertNativeProductionService, assertRegistryCredential } = require('./render-image-release.cjs');
 const { EXPECTED, assertRenderImageService, assertRenderLiveDeployment } = require('./release-utils.cjs');
@@ -179,6 +179,30 @@ test('verifyBackendImage accepts matching OCI index and rejects tampered manifes
 
 test('assertReleaseScope rejects invalid SHA formats', () => {
   assert.throws(() => assertReleaseScope('not-a-sha'), /40-character SHA/);
+});
+
+test('assertReleaseScopePaths allows the reviewed admin email placeholder and transaction-mock files', () => {
+  const changed = [
+    '.github/workflows/release-vercel-render.yml',
+    'vercel.json',
+    'apps/backend/src/services/__tests__/admin-team.service.test.ts',
+    'apps/frontend/src/pages/admin/AdminForgotPasswordPage.tsx',
+    'apps/frontend/src/pages/admin/AdminLoginPage.test.tsx',
+    'apps/frontend/src/pages/admin/AdminLoginPage.tsx',
+  ];
+
+  assert.deepEqual(assertReleaseScopePaths(changed), changed);
+});
+
+test('assertReleaseScopePaths rejects unrelated frontend and backend files', () => {
+  const required = ['.github/workflows/release-vercel-render.yml', 'vercel.json'];
+  assert.throws(() => assertReleaseScopePaths([...required, 'apps/frontend/src/pages/customer/HomePage.tsx']), /out-of-scope changes/);
+  assert.throws(() => assertReleaseScopePaths([...required, 'apps/backend/src/services/account.service.ts']), /out-of-scope changes/);
+});
+
+test('assertReleaseScopePaths requires the exact release workflow and Vercel config', () => {
+  assert.throws(() => assertReleaseScopePaths(['vercel.json']), /missing the exact-SHA workflow or Vercel Git-deploy gate/);
+  assert.throws(() => assertReleaseScopePaths(['.github/workflows/release-vercel-render.yml']), /missing the exact-SHA workflow or Vercel Git-deploy gate/);
 });
 
 test('verifyDeploymentFiles separates attested config from static files', () => {
