@@ -1,6 +1,9 @@
 name: Production Release (Vercel + Render)
 
 on:
+  push:
+    branches:
+      - develop
   workflow_dispatch:
     inputs:
       approved_commit:
@@ -14,6 +17,9 @@ on:
 
 permissions:
   contents: read
+  actions: read
+  checks: read
+  pull-requests: read
 
 concurrency:
   group: electrohub-production-release-deploy
@@ -26,32 +32,50 @@ jobs:
     runs-on: ubuntu-latest
     outputs:
       source_sha: ${{ steps.validate.outputs.source_sha }}
+      base_sha: ${{ steps.validate.outputs.base_sha }}
+      authorization_reference: ${{ steps.validate.outputs.authorization_reference }}
+      protected_review_verified: ${{ steps.reviews.outputs.protected_review_verified }}
     steps:
-      - name: Validate dispatch inputs, attempt 1, and exact SHA
+      - name: Validate trigger, attempt 1, and exact SHA
         id: validate
         env:
           APPROVED_COMMIT: ${{ inputs.approved_commit }}
           AUTH_REF: ${{ inputs.authorization_reference }}
           GITHUB_SHA: ${{ github.sha }}
+          EVENT_NAME: ${{ github.event_name }}
+          EVENT_BEFORE: ${{ github.event.before }}
+          GITHUB_RUN_ID: ${{ github.run_id }}
+          GITHUB_REF: ${{ github.ref }}
+          GITHUB_REPOSITORY: ${{ github.repository }}
+          GH_TOKEN: ${{ github.token }}
           RUN_ATTEMPT: ${{ github.run_attempt }}
         run: |
           if [ "${RUN_ATTEMPT}" != "1" ]; then
             echo "::error::Release workflow must run on attempt 1 (got ${RUN_ATTEMPT})."
             exit 1
           fi
-          if [ -z "${AUTH_REF}" ]; then
-            echo "::error::authorization_reference must not be empty."
-            exit 1
+          if [ "${EVENT_NAME}" = "workflow_dispatch" ]; then
+            if ! printf '%s' "${APPROVED_COMMIT}" | grep -Eq '^[a-f0-9]{40}$' || [ "${APPROVED_COMMIT}" != "${GITHUB_SHA}" ]; then
+              echo "::error::Manual release requires the full approved SHA to exactly match GITHUB_SHA."; exit 1
+            fi
+            if [ -z "${AUTH_REF}" ]; then echo "::error::authorization_reference must not be empty."; exit 1; fi
+          elif [ "${EVENT_NAME}" = "push" ] && [ "${GITHUB_REF}" = "refs/heads/develop" ]; then
+            if ! printf '%s' "${EVENT_BEFORE}" | grep -Eq '^[a-f0-9]{40}$'; then echo "::error::Push event has no valid prior develop SHA."; exit 1; fi
+            PR_JSON="$(gh api "repos/${GITHUB_REPOSITORY}/commits/${GITHUB_SHA}/pulls" --jq '[.[] | select(.merged_at != null and .base.ref == "develop")]')"
+            PR_COUNT="$(printf '%s' "${PR_JSON}" | node -e "let s='';process.stdin.on('data',d=>s+=d).on('end',()=>console.log(JSON.parse(s).length))")"
+            if [ "${PR_COUNT}" != "1" ]; then echo "::error::Automatic release requires exactly one merged PR for this develop commit."; exit 1; fi
+            AUTH_REF="$(printf '%s' "${PR_JSON}" | node -e "let s='';process.stdin.on('data',d=>s+=d).on('end',()=>console.log('PR-'+JSON.parse(s)[0].number))")"
+            PR_NUMBER="$(printf '%s' "${PR_JSON}" | node -e "let s='';process.stdin.on('data',d=>s+=d).on('end',()=>console.log(JSON.parse(s)[0].number))")"
+          else
+            echo "::error::Only develop pushes and manual develop dispatches can release production."; exit 1
           fi
-          if ! printf '%s' "${APPROVED_COMMIT}" | grep -Eq '^[a-f0-9]{40}$'; then
-            echo "::error::APPROVED_COMMIT must be a full lowercase 40-character SHA."
-            exit 1
-          fi
-          if [ "${APPROVED_COMMIT}" != "${GITHUB_SHA}" ]; then
-            echo "::error::APPROVED_COMMIT (${APPROVED_COMMIT}) does not match GITHUB_SHA (${GITHUB_SHA})."
-            exit 1
+          BASE_SHA="$(gh api "repos/${GITHUB_REPOSITORY}/actions/workflows/release-vercel-render.yml/runs?branch=develop&status=success&per_page=100" --jq "[.workflow_runs[] | select(.id != ${GITHUB_RUN_ID})] | sort_by(.run_number) | last | .head_sha // empty")"
+          if ! printf '%s' "${BASE_SHA}" | grep -Eq '^[a-f0-9]{40}$'; then
+            echo "::error::No previous successful production release SHA is available as a safe change-set baseline."; exit 1
           fi
           echo "source_sha=${GITHUB_SHA}" >> "${GITHUB_OUTPUT}"
+          echo "base_sha=${BASE_SHA}" >> "${GITHUB_OUTPUT}"
+          echo "authorization_reference=${AUTH_REF}" >> "${GITHUB_OUTPUT}"
 
       - name: Reject stale source commits against remote develop
         uses: actions/github-script@f28e40c7f34bde8b3046d885e986cb6290c5673b # v7.1.0
@@ -77,9 +101,41 @@ jobs:
           node-version: '22'
           cache: 'npm'
 
+      - name: Verify reviews for the complete unreleased change set
+        id: reviews
+        uses: actions/github-script@f28e40c7f34bde8b3046d885e986cb6290c5673b # v7.1.0
+        env:
+          RELEASE_BASE_SHA: ${{ steps.validate.outputs.base_sha }}
+        with:
+          script: |
+            const { execFileSync } = require('node:child_process');
+            const root = process.env.GITHUB_WORKSPACE;
+            const { protectedPaths } = require(`${root}/scripts/release/check-release-scope.cjs`);
+            const { assertCurrentHeadApprovals } = require(`${root}/scripts/release/verify-release-reviews.cjs`);
+            const files = execFileSync('git', ['diff', '--name-only', '--no-renames', `${process.env.RELEASE_BASE_SHA}...${context.sha}`], { cwd: root, encoding: 'utf8' }).split(/\r?\n/).filter(Boolean);
+            const sensitive = protectedPaths(files);
+            if (sensitive.length === 0) {
+              core.setOutput('protected_review_verified', 'true');
+              return;
+            }
+            const comparison = await github.rest.repos.compareCommitsWithBasehead({ owner: context.repo.owner, repo: context.repo.repo, basehead: `${process.env.RELEASE_BASE_SHA}...${context.sha}` });
+            if (comparison.data.total_commits > comparison.data.commits.length) throw new Error('Change range exceeds GitHub comparison limit; cannot verify all PR reviews.');
+            const commitShas = new Set(comparison.data.commits.map(commit => commit.sha));
+            const merged = await github.paginate(github.rest.pulls.list, { owner: context.repo.owner, repo: context.repo.repo, state: 'closed', base: 'develop', per_page: 100 });
+            const relevant = merged.filter(pr => pr.merged_at && pr.merge_commit_sha && commitShas.has(pr.merge_commit_sha));
+            if (relevant.length === 0) throw new Error('Protected release changes are not associated with a merged develop PR.');
+            for (const pr of relevant) {
+              const reviews = await github.paginate(github.rest.pulls.listReviews, { owner: context.repo.owner, repo: context.repo.repo, pull_number: pr.number, per_page: 100 });
+              try { assertCurrentHeadApprovals(reviews, pr.head.sha, 2); }
+              catch (error) { throw new Error(`PR #${pr.number}: ${error.message}`); }
+            }
+            core.setOutput('protected_review_verified', 'true');
+
       - name: Verify release scope, config, and workflow policy
         env:
-          RELEASE_SOURCE_SHA: ${{ github.sha }}
+          RELEASE_SOURCE_SHA: ${{ steps.validate.outputs.source_sha }}
+          RELEASE_BASE_SHA: ${{ steps.validate.outputs.base_sha }}
+          RELEASE_PROTECTED_REVIEW_VERIFIED: ${{ steps.reviews.outputs.protected_review_verified }}
         run: |
           node scripts/release/check-release-scope.cjs
           node scripts/validate-vercel-config.cjs
@@ -87,6 +143,27 @@ jobs:
           node .github/scripts/check-workflow-policy.cjs
           node --test .github/scripts/ci-safety.test.cjs .github/scripts/quality-gates.test.cjs
           node --test scripts/release/release.test.cjs
+
+      - name: Wait for successful exact-SHA CI and security checks
+        uses: actions/github-script@f28e40c7f34bde8b3046d885e986cb6290c5673b # v7.1.0
+        with:
+          script: |
+            const required = ['Required / Quality Gate', 'Security / NPM Audit'];
+            const deadline = Date.now() + 30 * 60 * 1000;
+            while (Date.now() < deadline) {
+              const { data } = await github.rest.checks.listForRef({ owner: context.repo.owner, repo: context.repo.repo, ref: context.sha, per_page: 100 });
+              let waiting = false;
+              for (const name of required) {
+                const runs = data.check_runs
+                  .filter(run => run.name === name && !run.details_url?.includes(`/actions/runs/${context.runId}/`))
+                  .sort((a, b) => (b.started_at || '').localeCompare(a.started_at || ''));
+                if (runs.length === 0 || runs[0].status !== 'completed') { waiting = true; continue; }
+                if (runs[0].conclusion !== 'success') throw new Error(`Exact-SHA check failed: ${name} (${runs[0].conclusion})`);
+              }
+              if (!waiting) return;
+              await new Promise(resolve => setTimeout(resolve, 15000));
+            }
+            core.setFailed('Timed out waiting for exact-SHA quality and security checks.');
 
   quality-gate:
     name: Required / Quality Gate
@@ -140,7 +217,7 @@ jobs:
         run: npm run build --workspace=@electrohub/frontend
       - name: Prepare Vercel prebuilt output and archive
         env:
-          RELEASE_SOURCE_SHA: ${{ github.sha }}
+          RELEASE_SOURCE_SHA: ${{ needs.validate-source.outputs.source_sha }}
           VERCEL_TOKEN: ${{ secrets.VERCEL_TOKEN }}
           VERCEL_ORG_ID: team_rUi7264oUyxwCl1dLUGwGt5U
           VERCEL_PROJECT_ID: prj_EcmFuyj2xoJm9QklbgQlEyHpETxA
@@ -186,14 +263,14 @@ jobs:
           docker buildx build \
             --platform linux/amd64 \
             --file apps/backend/Dockerfile \
-            --tag "ghcr.io/oussamajamal003/electrohub-backend:${{ github.sha }}" \
+            --tag "ghcr.io/oussamajamal003/electrohub-backend:${{ needs.validate-source.outputs.source_sha }}" \
             --metadata-file buildx-metadata.json \
             --push \
             .
       - name: Record backend image metadata
         id: metadata
         env:
-          RELEASE_SOURCE_SHA: ${{ github.sha }}
+          RELEASE_SOURCE_SHA: ${{ needs.validate-source.outputs.source_sha }}
         run: |
           node scripts/release/create-backend-image-metadata.cjs buildx-metadata.json backend-image.json
           DIGEST=$(node -e "console.log(JSON.parse(require('fs').readFileSync('backend-image.json','utf8')).digest)")
@@ -231,8 +308,8 @@ jobs:
           path: release-artifacts
       - name: Create release manifest
         env:
-          RELEASE_SOURCE_SHA: ${{ github.sha }}
-          AUTHORIZATION_REFERENCE: ${{ inputs.authorization_reference }}
+          RELEASE_SOURCE_SHA: ${{ needs.validate-source.outputs.source_sha }}
+          AUTHORIZATION_REFERENCE: ${{ needs.validate-source.outputs.authorization_reference }}
         run: |
           mkdir -p release-artifacts
           cp frontend-output.tar.gz release-artifacts/frontend-output.tar.gz
@@ -277,7 +354,7 @@ jobs:
       - name: Refresh TUF trusted root and verify all attestations
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          RELEASE_SOURCE_SHA: ${{ github.sha }}
+          RELEASE_SOURCE_SHA: ${{ needs.validate-source.outputs.source_sha }}
           BACKEND_IMAGE_DIGEST: ${{ needs.build-backend-image.outputs.image_digest }}
         run: |
           gh attestation trusted-root > /dev/null
@@ -309,16 +386,19 @@ jobs:
         env:
           RENDER_API_KEY: ${{ secrets.RENDER_API_KEY }}
           GHCR_PULL_TOKEN: ${{ secrets.GHCR_PULL_TOKEN }}
-          RELEASE_SOURCE_SHA: ${{ github.sha }}
+          RELEASE_SOURCE_SHA: ${{ needs.validate-source.outputs.source_sha }}
           BACKEND_IMAGE_DIGEST: ${{ needs.build-backend-image.outputs.image_digest }}
         run: node scripts/release/render-image-release.cjs preflight
 
       - name: Deploy prebuilt frontend to Vercel
+        # A queued candidate that is no longer the develop tip must never mutate production.
         env:
           VERCEL_TOKEN: ${{ secrets.VERCEL_TOKEN }}
           VERCEL_ORG_ID: team_rUi7264oUyxwCl1dLUGwGt5U
           VERCEL_PROJECT_ID: prj_EcmFuyj2xoJm9QklbgQlEyHpETxA
-          RELEASE_SOURCE_SHA: ${{ github.sha }}
+          RELEASE_SOURCE_SHA: ${{ needs.validate-source.outputs.source_sha }}
+          GITHUB_REPOSITORY: ${{ github.repository }}
+          GH_TOKEN: ${{ github.token }}
           BACKEND_IMAGE_DIGEST: ${{ needs.build-backend-image.outputs.image_digest }}
         run: |
           npm install -g vercel@latest
@@ -327,6 +407,8 @@ jobs:
           cp -r release-artifacts/frontend/.vercel/output .vercel/output
           MANIFEST_SHA256="$(sha256sum release-artifacts/manifest/release-manifest.json | awk '{print $1}')"
           FRONTEND_ARCHIVE_SHA256="$(sha256sum release-artifacts/frontend/frontend-output.tar.gz | awk '{print $1}')"
+          CURRENT_DEVELOP_SHA="$(gh api "repos/${GITHUB_REPOSITORY}/git/ref/heads/develop" --jq .object.sha)"
+          if [ "${CURRENT_DEVELOP_SHA}" != "${RELEASE_SOURCE_SHA}" ]; then echo "::error::Stale release before Vercel deployment; develop is ${CURRENT_DEVELOP_SHA}."; exit 1; fi
           vercel deploy --prebuilt --prod --yes --token="${VERCEL_TOKEN}" \
             -m "release_source_sha=${RELEASE_SOURCE_SHA}" \
             -m "release_manifest_sha256=${MANIFEST_SHA256}" \
@@ -347,9 +429,13 @@ jobs:
           RENDER_API_KEY: ${{ secrets.RENDER_API_KEY }}
           GHCR_PULL_USERNAME: ${{ github.repository_owner }}
           GHCR_PULL_TOKEN: ${{ secrets.GHCR_PULL_TOKEN }}
-          RELEASE_SOURCE_SHA: ${{ github.sha }}
+          RELEASE_SOURCE_SHA: ${{ needs.validate-source.outputs.source_sha }}
           BACKEND_IMAGE_DIGEST: ${{ needs.build-backend-image.outputs.image_digest }}
           RELEASE_MANIFEST_PATH: release-artifacts/manifest/release-manifest.json
+          GITHUB_REPOSITORY: ${{ github.repository }}
+          GH_TOKEN: ${{ github.token }}
         run: |
+          CURRENT_DEVELOP_SHA="$(gh api "repos/${GITHUB_REPOSITORY}/git/ref/heads/develop" --jq .object.sha)"
+          if [ "${CURRENT_DEVELOP_SHA}" != "${RELEASE_SOURCE_SHA}" ]; then echo "::error::Stale release before Render deployment; develop is ${CURRENT_DEVELOP_SHA}."; exit 1; fi
           node scripts/release/render-image-release.cjs apply
           echo "Deployed image@sha256: ghcr.io/oussamajamal003/electrohub-backend@${BACKEND_IMAGE_DIGEST}"

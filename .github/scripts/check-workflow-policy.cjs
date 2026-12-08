@@ -180,18 +180,21 @@ function checkWorkflow(name, rawText) {
       fail('production AI release gate must run before building application images');
     }
     if (/docker\s+push|\bdocker\/login|ghcr\.io|dockerhub/i.test(text)) fail('production release must not publish to an unapproved registry');
-    if (/workflow_run|^\s{2}(?:push|pull_request|schedule):/m.test(text)) fail('production release/deploy must not have an automatic deployment trigger');
+    if (on.some((trigger) => ['workflow_run', 'push', 'pull_request', 'schedule'].includes(trigger))) fail('production release/deploy must not have an automatic deployment trigger');
     if (/prisma\s+migrate\s+deploy/.test(text)) fail('application deployment workflow must keep database migration separate');
   } else if (name === VERCEL_RENDER_RELEASE_WORKFLOW) {
-    if (on.length !== 1 || on[0] !== 'workflow_dispatch') fail('Vercel/Render production release must be triggered by workflow_dispatch only');
+    if (on.length !== 2 || !on.includes('workflow_dispatch') || !on.includes('push')) fail('Vercel/Render production release must support push and workflow_dispatch triggers');
+    const pushBranches = getPushBranches(text);
+    if (!pushBranches || pushBranches.length !== 1 || pushBranches[0] !== 'develop') fail('Vercel/Render automatic release must trigger only on develop pushes');
     for (const input of ['approved_commit', 'authorization_reference']) {
       if (!new RegExp(`^ {6}${input}:\\s*$`, 'm').test(text)) fail(`Vercel/Render production release must require the ${input} dispatch input`);
     }
     if (!/if:\s*github\.ref == 'refs\/heads\/develop'/.test(text)) fail('Vercel/Render release must be restricted to develop');
-    if (!/APPROVED_COMMIT/.test(text) || !/GITHUB_SHA/.test(text) || !/40-character|full lowercase/.test(text)) fail('Vercel/Render release must validate the full approved source SHA against the run SHA');
+    if (!/APPROVED_COMMIT/.test(text) || !/GITHUB_SHA/.test(text) || !/40-character|full lowercase/.test(text) || !/EVENT_BEFORE/.test(text)) fail('Vercel/Render release must validate the exact source SHA and previous push SHA');
     if (!/electrohub-production-deploy/.test(text)) fail('Vercel/Render production jobs must use the protected production environment');
     if (!/cancel-in-progress:\s*false/.test(text) || !/group:\s*electrohub-production-release-deploy/.test(text)) fail('Vercel/Render release must serialize deployments without cancelling an in-flight release');
     if (!text.includes('Required / Quality Gate') || !text.includes('Security / NPM Audit')) fail('Vercel/Render release must run exact-SHA quality and NPM audit jobs');
+    if (!text.includes('/actions/runs/${context.runId}/')) fail('Vercel/Render release must exclude its own queued check runs while awaiting CI');
     if (!/id-token:\s*write/.test(text) || !/attestations:\s*write/.test(text) || !/packages:\s*write/.test(text)) fail('Vercel/Render provenance jobs must grant only the required OIDC, attestation and package permissions');
     for (const required of ['actions/attest-build-provenance@', 'gh attestation verify', 'verify-attestation-identity.cjs', 'gh attestation trusted-root']) {
       if (!text.includes(required)) fail(`Vercel/Render release must include trusted artifact provenance: ${required}`);
@@ -200,7 +203,9 @@ function checkWorkflow(name, rawText) {
       if (!text.includes(required)) fail(`Vercel/Render release is missing a required exact-artifact operation: ${required}`);
     }
     if (!/listForRef/.test(text) || !text.includes('refs/heads/develop')) fail('Vercel/Render release must reject stale source commits');
-    if (/workflow_run|^\s{2}(?:push|pull_request|schedule):/m.test(text)) fail('Vercel/Render release must not have an automatic production trigger');
+    if (on.some((trigger) => ['workflow_run', 'pull_request', 'schedule'].includes(trigger))) fail('Vercel/Render release must not run from PR or scheduled triggers');
+    if (!/RELEASE_PROTECTED_REVIEW_VERIFIED/.test(text) || !/pull-requests:\s*read/.test(text)) fail('Vercel/Render release must verify review evidence for protected release changes');
+    if (!/CURRENT_DEVELOP_SHA/.test(text) || !/Stale release before Vercel deployment/.test(text) || !/Stale release before Render deployment/.test(text)) fail('Vercel/Render release must recheck the develop tip immediately before both deployments');
     if (/ssh\s|scp\s|AI_PRODUCTION|AI_MODEL_ARTIFACT|prisma\s+migrate\s+deploy/.test(text)) fail('Vercel/Render release must not use VPS/AI deployment or run production migrations');
     if (!/VERCEL_TOKEN/.test(text) || !/RENDER_API_KEY/.test(text) || !/GHCR_PULL_TOKEN/.test(text)) fail('Vercel/Render release must use the authorized provider credentials and private GHCR pull credential');
   } else if (on.some((trigger) => ['push', 'pull_request', 'schedule', 'workflow_run'].includes(trigger)) && /ELECTROHUB_[A-Z]*_(DATABASE|DIRECT)_URL/.test(text)) {
@@ -210,7 +215,11 @@ function checkWorkflow(name, rawText) {
 }
 
 function checkWorkflows(files) {
-  return files.flatMap((file) => checkWorkflow(file.name, file.text));
+  const problems = files.flatMap((file) => checkWorkflow(file.name, file.text));
+  if (!files.some((file) => file.name === VERCEL_RENDER_RELEASE_WORKFLOW)) {
+    problems.push(`missing required production release workflow: ${VERCEL_RENDER_RELEASE_WORKFLOW}`);
+  }
+  return problems;
 }
 
 function loadWorkflows(dir) {

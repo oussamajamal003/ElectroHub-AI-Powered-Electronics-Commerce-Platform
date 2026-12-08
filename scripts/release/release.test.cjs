@@ -7,10 +7,11 @@ const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 
-const { checkWorkflow, VERCEL_RENDER_RELEASE_WORKFLOW } = require('../../.github/scripts/check-workflow-policy.cjs');
+const { checkWorkflow, checkWorkflows, VERCEL_RENDER_RELEASE_WORKFLOW } = require('../../.github/scripts/check-workflow-policy.cjs');
 const { verifyAttestationOutput } = require('./verify-attestation-identity.cjs');
+const { currentHeadApprovals, assertCurrentHeadApprovals } = require('./verify-release-reviews.cjs');
 const { verifyBackendImage } = require('./verify-backend-image.cjs');
-const { assertReleaseScope, assertReleaseScopePaths } = require('./check-release-scope.cjs');
+const { assertReleaseScope, assertReleaseScopePaths, changedPaths } = require('./check-release-scope.cjs');
 const { verifyDeploymentFiles } = require('./verify-vercel-deployment.cjs');
 const { assertNativeProductionService, assertRegistryCredential } = require('./render-image-release.cjs');
 const { EXPECTED, assertRenderImageService, assertRenderLiveDeployment } = require('./release-utils.cjs');
@@ -106,19 +107,26 @@ test('release workflow policy accepts the real release-vercel-render.yml', () =>
   assert.ok(raw.includes('          GHCR_PULL_USERNAME: ${{ github.repository_owner }}'));
 });
 
-test('release workflow policy rejects push triggers and missing GHCR_PULL_TOKEN', () => {
+test('release workflow policy rejects non-develop push triggers and missing GHCR_PULL_TOKEN', () => {
   const workflowPath = path.resolve(__dirname, '../../.github/workflows/release-vercel-render.yml');
   const raw = fs.readFileSync(workflowPath, 'utf8');
-  const pushErrors = checkWorkflow(VERCEL_RENDER_RELEASE_WORKFLOW, raw.replace(/\r?\n\s*workflow_dispatch:/, '\n  push:'));
-  assert.ok(pushErrors.some((e) => /workflow_dispatch only/.test(e)));
+  const branchErrors = checkWorkflow(VERCEL_RENDER_RELEASE_WORKFLOW, raw.replace('- develop', '- feature/unsafe'));
+  assert.ok(branchErrors.some((e) => /only on develop/.test(e)));
   const tokenErrors = checkWorkflow(VERCEL_RENDER_RELEASE_WORKFLOW, raw.replace(/GHCR_PULL_TOKEN/g, 'MISSING_TOKEN'));
   assert.ok(tokenErrors.some((e) => /private GHCR pull credential/.test(e)));
 });
 
-test('verifyAttestationOutput accepts valid attestation and rejects wrong signer, SHA, runId, missing evidence, and tampered digest', () => {
+test('workflow policy fails closed when the required production release workflow is missing', () => {
+  assert.ok(checkWorkflows([{ name: 'ci.yml', text: 'name: CI\non: push' }]).some((problem) => /missing required production release workflow/.test(problem)));
+});
+
+test('verifyAttestationOutput accepts push provenance and rejects wrong signer, SHA, runId, trigger, missing evidence, and tampered digest', () => {
   const manifest = makeValidManifest();
   const valid = makeValidAttestation(manifest);
   assert.equal(verifyAttestationOutput(valid, manifest, VALID_DIGEST), true);
+  const push = makeValidAttestation(manifest);
+  push[0].verificationResult.signature.certificate.buildTrigger = 'push';
+  assert.equal(verifyAttestationOutput(push, manifest, VALID_DIGEST), true);
 
   assert.throws(() => verifyAttestationOutput([], manifest, VALID_DIGEST), /no verified attestation entries/);
 
@@ -129,6 +137,10 @@ test('verifyAttestationOutput accepts valid attestation and rejects wrong signer
   const wrongSha = makeValidAttestation(manifest);
   wrongSha[0].verificationResult.signature.certificate.githubWorkflowSHA = OTHER_SHA;
   assert.throws(() => verifyAttestationOutput(wrongSha, manifest, VALID_DIGEST), /no attestation matches/);
+
+  const wrongTrigger = makeValidAttestation(manifest);
+  wrongTrigger[0].verificationResult.signature.certificate.buildTrigger = 'pull_request';
+  assert.throws(() => verifyAttestationOutput(wrongTrigger, manifest, VALID_DIGEST), /no attestation matches/);
 
   const replayedRun = makeValidAttestation(manifest);
   replayedRun[0].verificationResult.signature.certificate.runInvocationURI = `https://github.com/${EXPECTED.repository}/actions/runs/999999/attempts/1`;
@@ -181,28 +193,66 @@ test('assertReleaseScope rejects invalid SHA formats', () => {
   assert.throws(() => assertReleaseScope('not-a-sha'), /40-character SHA/);
 });
 
-test('assertReleaseScopePaths allows the reviewed admin email placeholder and transaction-mock files', () => {
+test('release scope allows new frontend/backend source, tests, and docs without allowlist edits', () => {
   const changed = [
-    '.github/workflows/release-vercel-render.yml',
-    'vercel.json',
-    'apps/backend/src/services/__tests__/admin-team.service.test.ts',
-    'apps/frontend/src/pages/admin/AdminForgotPasswordPage.tsx',
-    'apps/frontend/src/pages/admin/AdminLoginPage.test.tsx',
-    'apps/frontend/src/pages/admin/AdminLoginPage.tsx',
+    'apps/frontend/src/pages/customer/NewPage.tsx',
+    'apps/backend/src/services/new-feature.service.ts',
+    'apps/backend/src/services/__tests__/new-feature.test.ts',
+    'docs/05_Features/new-feature.md',
   ];
-
   assert.deepEqual(assertReleaseScopePaths(changed), changed);
 });
 
-test('assertReleaseScopePaths rejects unrelated frontend and backend files', () => {
-  const required = ['.github/workflows/release-vercel-render.yml', 'vercel.json'];
-  assert.throws(() => assertReleaseScopePaths([...required, 'apps/frontend/src/pages/customer/HomePage.tsx']), /out-of-scope changes/);
-  assert.throws(() => assertReleaseScopePaths([...required, 'apps/backend/src/services/account.service.ts']), /out-of-scope changes/);
+test('release scope requires trusted review for sensitive release infrastructure', () => {
+  for (const file of ['.github/workflows/release-vercel-render.yml', '.github/scripts/quality-gates.test.cjs', 'scripts/release/check-release-scope.cjs', 'scripts/security-audit.mjs', 'vercel.json', 'apps/backend/Dockerfile', '.dockerignore', 'infra/production.tf', 'package-lock.json']) {
+    assert.throws(() => assertReleaseScopePaths([file]), /protected release infrastructure/);
+    assert.deepEqual(assertReleaseScopePaths([file], { protectedChangesReviewed: true }), [file]);
+  }
 });
 
-test('assertReleaseScopePaths requires the exact release workflow and Vercel config', () => {
-  assert.throws(() => assertReleaseScopePaths(['vercel.json']), /missing the exact-SHA workflow or Vercel Git-deploy gate/);
-  assert.throws(() => assertReleaseScopePaths(['.github/workflows/release-vercel-render.yml']), /missing the exact-SHA workflow or Vercel Git-deploy gate/);
+test('protected release reviews require two distinct approvals on the current PR head', () => {
+  const reviews = [
+    { user: { login: 'reviewer-a' }, state: 'APPROVED', commit_id: VALID_SHA },
+    { user: { login: 'reviewer-b' }, state: 'APPROVED', commit_id: VALID_SHA },
+    { user: { login: 'reviewer-c' }, state: 'APPROVED', commit_id: OTHER_SHA },
+  ];
+  assert.equal(currentHeadApprovals(reviews, VALID_SHA), 2);
+  assert.equal(assertCurrentHeadApprovals(reviews, VALID_SHA), 2);
+  assert.throws(() => assertCurrentHeadApprovals(reviews.slice(0, 1), VALID_SHA), /requires 2 current-head approvals/);
+  const dismissed = [...reviews, { user: { login: 'reviewer-a' }, state: 'CHANGES_REQUESTED', commit_id: VALID_SHA }];
+  assert.throws(() => assertCurrentHeadApprovals(dismissed, VALID_SHA), /requires 2 current-head approvals/);
+});
+
+test('release scope uses the actual base-to-source commit range and rejects unrelated bases', () => {
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'eh-release-range-'));
+  try {
+    const run = (args) => require('node:child_process').execFileSync('git', args, { cwd: tmpDir, stdio: 'ignore' });
+    run(['init', '-q']);
+    run(['config', 'user.email', 'test@example.invalid']);
+    run(['config', 'user.name', 'Release Test']);
+    fs.writeFileSync(path.join(tmpDir, 'base.txt'), 'base');
+    run(['add', '.']); run(['commit', '-qm', 'base']);
+    const base = require('node:child_process').execFileSync('git', ['rev-parse', 'HEAD'], { cwd: tmpDir, encoding: 'utf8' }).trim();
+    fs.writeFileSync(path.join(tmpDir, 'new-source.ts'), 'source');
+    run(['add', '.']); run(['commit', '-qm', 'source']);
+    const source = require('node:child_process').execFileSync('git', ['rev-parse', 'HEAD'], { cwd: tmpDir, encoding: 'utf8' }).trim();
+    assert.deepEqual(changedPaths(base, source, tmpDir), ['new-source.ts']);
+    assert.throws(() => changedPaths(source, base, tmpDir), /not an ancestor/);
+    assert.throws(() => assertReleaseScope(base, source, tmpDir), /required release control file is missing/);
+    fs.mkdirSync(path.join(tmpDir, '.github', 'workflows'), { recursive: true });
+    fs.writeFileSync(path.join(tmpDir, '.github', 'workflows', 'release-vercel-render.yml'), 'on: push');
+    fs.writeFileSync(path.join(tmpDir, 'vercel.json'), '{}');
+    assert.deepEqual(assertReleaseScope(base, source, tmpDir), ['new-source.ts']);
+  } finally { fs.rmSync(tmpDir, { recursive: true, force: true }); }
+});
+
+test('release workflow validates stale and superseded candidates before provider mutations', () => {
+  const workflowPath = path.resolve(__dirname, '../../.github/workflows/release-vercel-render.yml');
+  const raw = fs.readFileSync(workflowPath, 'utf8');
+  assert.match(raw, /cancel-in-progress:\s*false/);
+  assert.match(raw, /Stale release before Vercel deployment/);
+  assert.match(raw, /Stale release before Render deployment/);
+  assert.match(raw, /refs\/heads\/develop/);
 });
 
 test('verifyDeploymentFiles separates attested config from static files', () => {

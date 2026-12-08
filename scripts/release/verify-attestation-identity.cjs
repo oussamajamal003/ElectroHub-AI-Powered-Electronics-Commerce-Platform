@@ -38,7 +38,7 @@ function verifyAttestationOutput(output, manifest, subjectDigest) {
       (cert.sourceRepositoryDigest === manifest.source.sha || cert.sourceRepositoryDigest === `sha1:${manifest.source.sha}`) &&
       cert.runnerEnvironment === 'github-hosted' &&
       cert.runInvocationURI === expectedInvocation &&
-      cert.buildTrigger === 'workflow_dispatch' &&
+      ['push', 'workflow_dispatch'].includes(cert.buildTrigger) &&
       cert.githubWorkflowRepository === EXPECTED.repository &&
       cert.githubWorkflowRef === EXPECTED.sourceRef &&
       cert.githubWorkflowSHA === manifest.source.sha &&

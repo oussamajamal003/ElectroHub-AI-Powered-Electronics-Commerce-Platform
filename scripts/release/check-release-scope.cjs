@@ -1,45 +1,80 @@
 'use strict';
 
 const { execFileSync } = require('node:child_process');
+const fs = require('node:fs');
+const path = require('node:path');
 
-const BASE_SHA = 'f2398f298d17f4d96d9678a4341d5333a819f936';
-const EXACT_ALLOWED = new Set([
-  '.github/scripts/check-workflow-policy.cjs',
-  '.github/workflows/release-vercel-render.yml',
-  'PRE_COMMIT_AUDIT.md',
-  'apps/backend/src/services/admin-team.service.ts',
-  'apps/backend/src/services/__tests__/admin-team.service.test.ts',
-  'apps/frontend/src/pages/admin/AdminForgotPasswordPage.tsx',
-  'apps/frontend/src/pages/admin/AdminLoginPage.test.tsx',
-  'apps/frontend/src/pages/admin/AdminLoginPage.tsx',
-  'docs/09_Deployment/PRODUCTION_RELEASE_PROVENANCE.md',
-  'docs/10_Operations/PRODUCTION_ADMIN_BOOTSTRAP.md',
-  'scripts/validate-vercel-config.cjs',
-  'scripts/verify-ci-config.mjs',
-  'vercel.json',
-]);
+// Application code, tests, and documentation evolve normally. Sensitive release
+// controls are handled separately because changing them needs trusted PR review.
+const PROTECTED_PATHS = [
+  /^\.github\/workflows\//,
+  /^\.github\/actions\//,
+  /^\.github\/scripts\//,
+  /^scripts\/release\//,
+  /^scripts\/security-[A-Za-z0-9._-]+\.(?:cjs|mjs|js)$/,
+  /^scripts\/(?:verify-ci-config|validate-vercel-config)\.(?:cjs|mjs)$/,
+  /^vercel\.json$/,
+  /^render\.ya?ml$/,
+  /^\.dockerignore$/,
+  /^(?:infra|terraform|deploy)\//,
+  /^(?:package(?:-lock)?\.json|apps\/(?:frontend|backend)\/package\.json)$/,
+  /^(?:\.github\/)?CODEOWNERS$/i,
+  /^SECURITY\.md$/i,
+  /(?:^|\/)(?:Dockerfile(?:\.[^/]*)?|docker-compose[^/]*\.ya?ml)$/i,
+  /(?:^|\/)(?:\.env(?:\.[^/]*)?|.*\.(?:pem|key|p12|pfx))$/i,
+  /(?:^|\/)(?:security|dependabot|codeql)[^/]*\.(?:ya?ml|json)$/i,
+  /^\.npmrc$/,
+];
 
-function changedPaths(sourceSha, root = process.cwd()) {
-  return execFileSync('git', ['diff', '--name-only', '--no-renames', BASE_SHA, sourceSha], { cwd: root, encoding: 'utf8' })
+function git(args, root) {
+  return execFileSync('git', args, { cwd: root, encoding: 'utf8' }).trim();
+}
+
+function assertSha(value, label) {
+  if (!/^[a-f0-9]{40}$/.test(value || '')) throw new Error(`${label} must be a full lowercase 40-character SHA`);
+}
+
+function changedPaths(baseSha, sourceSha, root = process.cwd()) {
+  assertSha(baseSha, 'release base SHA');
+  assertSha(sourceSha, 'release source SHA');
+  // Require both commits to exist, and the base to be an ancestor of the candidate.
+  git(['cat-file', '-e', `${baseSha}^{commit}`], root);
+  git(['cat-file', '-e', `${sourceSha}^{commit}`], root);
+  try {
+    git(['merge-base', '--is-ancestor', baseSha, sourceSha], root);
+  } catch {
+    throw new Error('release base SHA is not an ancestor of the source SHA');
+  }
+  return git(['diff', '--name-only', '--no-renames', `${baseSha}...${sourceSha}`], root)
     .split(/\r?\n/).filter(Boolean).sort();
 }
 
-function assertReleaseScopePaths(changed) {
-  const invalid = changed.filter((file) => !EXACT_ALLOWED.has(file) && !/^scripts\/release\/[A-Za-z0-9._-]+\.cjs$/.test(file));
-  if (invalid.length) throw new Error(`release candidate contains out-of-scope changes: ${invalid.join(', ')}`);
-  if (!changed.includes('.github/workflows/release-vercel-render.yml') || !changed.includes('vercel.json')) throw new Error('release candidate is missing the exact-SHA workflow or Vercel Git-deploy gate');
+function protectedPaths(changed) {
+  return changed.filter((file) => PROTECTED_PATHS.some((pattern) => pattern.test(file)));
+}
+
+function assertReleaseScopePaths(changed, { protectedChangesReviewed = false } = {}) {
+  const protectedChanges = protectedPaths(changed);
+  if (protectedChanges.length && !protectedChangesReviewed) {
+    throw new Error(`protected release infrastructure requires a merged, sufficiently reviewed PR and successful exact-SHA CI: ${protectedChanges.join(', ')}`);
+  }
   return changed;
 }
 
-function assertReleaseScope(sourceSha, root = process.cwd()) {
-  if (!/^[a-f0-9]{40}$/.test(sourceSha || '')) throw new Error('release source SHA must be a full lowercase 40-character SHA');
-  return assertReleaseScopePaths(changedPaths(sourceSha, root));
+function assertReleaseScope(baseSha, sourceSha, root = process.cwd(), options = {}) {
+  for (const required of ['.github/workflows/release-vercel-render.yml', 'vercel.json']) {
+    if (!fs.existsSync(path.join(root, required))) throw new Error(`required release control file is missing: ${required}`);
+  }
+  const changed = changedPaths(baseSha, sourceSha, root);
+  return assertReleaseScopePaths(changed, options);
 }
 
 if (require.main === module) {
+  const baseSha = process.env.RELEASE_BASE_SHA;
   const sourceSha = process.env.RELEASE_SOURCE_SHA;
-  const paths = assertReleaseScope(sourceSha);
-  console.log(`Release scope verified against ${BASE_SHA}: ${paths.length} reviewed files.`);
+  const reviewVerified = process.env.RELEASE_PROTECTED_REVIEW_VERIFIED === 'true';
+  const paths = assertReleaseScope(baseSha, sourceSha, process.cwd(), { protectedChangesReviewed: reviewVerified });
+  console.log(`Release change set verified: ${paths.length} files (${protectedPaths(paths).length} protected).`);
 }
 
-module.exports = { BASE_SHA, EXACT_ALLOWED, assertReleaseScope, assertReleaseScopePaths, changedPaths };
+module.exports = { PROTECTED_PATHS, assertReleaseScope, assertReleaseScopePaths, changedPaths, protectedPaths };

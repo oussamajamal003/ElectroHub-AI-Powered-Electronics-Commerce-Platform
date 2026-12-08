@@ -8,6 +8,16 @@
 
 ## 2. Two-Stage Verification Pipeline
 
+### Production Release (`.github/workflows/release-vercel-render.yml`)
+
+Every push to `develop` starts the production release workflow; feature branches and pull request events do not. The workflow also retains a manual `workflow_dispatch` path for controlled exceptions. Both paths validate the exact run SHA and reject a candidate when it is no longer the remote `develop` tip.
+
+The release compares the last successful production release SHA with the candidate and validates the complete unreleased changed-file set, including commits skipped when an older candidate is superseded. Application source, tests, and documentation do not require allowlist edits. Changes to workflows, release tooling, deployment configuration, container infrastructure, or security policy require two approvals on the current heads of the merged PRs in that change range; all releases wait for successful quality and security checks on the exact source SHA.
+
+Runs share a non-cancelling concurrency group. A fresh remote `develop` check runs immediately before each provider deployment, so queued or superseded candidates stop before changing Vercel or Render. The workflow keeps the existing prebuilt Vercel output, digest-pinned GHCR image, release manifest, GitHub attestations, signer/source/digest verification, protected production environment, and post-deployment identity/health checks. A push does not authorize database migrations; those remain separate workflows.
+
+Automatic release runs derive the manifest authorization reference from the merged PR number. This identifies the reviewed change; it does not replace required GitHub reviews or successful CI.
+
 ### Stage A — Pre-Deployment CI (`.github/workflows/ci.yml`)
 
 Runs on pushes to `develop`, `main`, `feature/**`, `fix/**`, `chore/**`, `task/**` and pull requests to `develop`, `main`. Does **not** depend on Vercel or Render uptime or production credentials.
