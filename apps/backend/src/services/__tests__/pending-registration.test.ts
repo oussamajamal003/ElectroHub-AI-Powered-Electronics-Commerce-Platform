@@ -6,7 +6,8 @@ import { emailService } from '../email.service.js';
 
 vi.mock('../../lib/prisma.js', () => ({
   prisma: {
-    user: { findUnique: vi.fn(), create: vi.fn() },
+    user: { findUnique: vi.fn(), findFirst: vi.fn(), create: vi.fn() },
+    adminInvitation: { findFirst: vi.fn() },
     role: { findUnique: vi.fn() },
     pendingRegistration: {
       upsert: vi.fn(),
@@ -36,6 +37,8 @@ describe('Pending registration lifecycle', () => {
 
   it('signup sends an OTP and creates a PendingRegistration without creating a User', async () => {
     vi.mocked(prisma.user.findUnique).mockResolvedValue(null);
+    vi.mocked(prisma.user.findFirst).mockResolvedValue(null);
+    vi.mocked(prisma.adminInvitation.findFirst).mockResolvedValue(null);
     vi.mocked(prisma.pendingRegistration.upsert).mockResolvedValue({
       id: 'pending-1',
       email: 'newuser@example.com',

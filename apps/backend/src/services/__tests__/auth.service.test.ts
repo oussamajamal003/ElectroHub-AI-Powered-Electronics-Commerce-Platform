@@ -2,6 +2,7 @@ process.env.OTP_HASH_SECRET = 'unit-test-secret';
 import crypto from 'crypto';
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { AuthService } from '../auth.service.js';
+import { adminMfaService } from '../admin-mfa.service.js';
 import { prisma } from '../../lib/prisma.js';
 import { hashPassword } from '../../utils/hash.js';
 import { User, RefreshToken } from '@prisma/client';
@@ -86,14 +87,31 @@ describe('AuthService', () => {
   let authService: AuthService;
 
   beforeEach(() => {
-    vi.clearAllMocks();
+    vi.resetAllMocks();
+    vi.mocked(adminMfaService.startLogin).mockResolvedValue({
+      requiresMfa: true, mfaToken: 'restricted-transaction-token', enrollmentRequired: false, expiresAt: new Date(),
+      factors: { totp: true, passkey: false, recoveryCode: true },
+    });
+    vi.mocked(prisma.oAuthAccount.findFirst).mockResolvedValue(null);
+    vi.mocked(prisma.pendingRegistration.upsert).mockResolvedValue({
+      id: 'pending-1', email: 'test@example.com', passwordHash: 'hashedpassword', firstName: 'John', lastName: 'Doe',
+      otpHash: 'otphash', expiresAt: new Date(Date.now() + 600000), attempts: 0, maxAttempts: 5, lastSentAt: new Date(), resendCount: 0,
+    } as never);
+    vi.mocked(prisma.emailDelivery.create).mockResolvedValue({ id: 'delivery-1', status: 'PENDING' } as never);
+    vi.mocked(prisma.emailDelivery.update).mockResolvedValue({ id: 'delivery-1', status: 'FAILED' } as never);
+    vi.mocked(prisma.adminSession.updateMany).mockResolvedValue({ count: 0 });
+    vi.mocked(prisma.adminSession.findFirst).mockResolvedValue(null);
+    vi.mocked(prisma.customerPushSubscription.updateMany).mockResolvedValue({ count: 0 });
+    vi.mocked(prisma.$executeRaw).mockResolvedValue(1);
+    vi.mocked(prisma.$queryRaw).mockResolvedValue([]);
+    vi.mocked(prisma.$transaction).mockImplementation(async callback => (callback as (tx: typeof prisma) => Promise<unknown>)(prisma));
     authService = new AuthService();
   });
 
   describe('registerCustomer', () => {
     it('should register a new customer successfully', async () => {
-      vi.mocked(prisma.user.findFirst).mockResolvedValue(null);
-      vi.mocked(prisma.adminInvitation.findFirst).mockResolvedValue(null);
+      vi.mocked(prisma.user.findFirst).mockResolvedValueOnce(null).mockResolvedValueOnce(null);
+      vi.mocked(prisma.adminInvitation.findFirst).mockResolvedValueOnce(null);
       vi.mocked(prisma.role.findUnique).mockResolvedValueOnce({ id: 'role-1', name: 'CUSTOMER', description: '', createdAt: new Date(), updatedAt: new Date() });
       
       const mockUser = {
@@ -129,9 +147,8 @@ describe('AuthService', () => {
     });
 
     it('rejects an existing customer or administrator with the same role-neutral registration conflict', async () => {
-      vi.mocked(prisma.user.findFirst).mockResolvedValueOnce({ id: 'existing-user' } as never);
-      vi.mocked(prisma.user.findFirst).mockResolvedValueOnce(null);
-      vi.mocked(prisma.adminInvitation.findFirst).mockResolvedValue(null);
+      vi.mocked(prisma.user.findFirst).mockResolvedValueOnce({ id: 'existing-user' } as never).mockResolvedValueOnce(null);
+      vi.mocked(prisma.adminInvitation.findFirst).mockResolvedValueOnce(null);
       await expect(authService.registerCustomer(' Test@Example.com ', 'password123', 'John', 'Doe'))
         .rejects.toMatchObject({ statusCode: 409, code: 'EMAIL_ALREADY_REGISTERED', message: 'An account with this email already exists. Please sign in or use the password recovery option.' });
       expect(prisma.user.findFirst).toHaveBeenCalledWith({ where: { email: { equals: 'test@example.com', mode: 'insensitive' } }, select: { id: true } });
@@ -139,7 +156,7 @@ describe('AuthService', () => {
     });
 
     it('rejects pending administrator invitations without exposing invitation state', async () => {
-      vi.mocked(prisma.user.findFirst).mockResolvedValue(null);
+      vi.mocked(prisma.user.findFirst).mockResolvedValueOnce(null).mockResolvedValueOnce(null);
       vi.mocked(prisma.adminInvitation.findFirst).mockResolvedValueOnce({ id: 'pending-invitation' } as never);
       await expect(authService.registerCustomer('INVITED@example.com', 'password123', 'John', 'Doe'))
         .rejects.toMatchObject({ code: 'EMAIL_ALREADY_REGISTERED' });
@@ -147,8 +164,8 @@ describe('AuthService', () => {
     });
 
     it('does not block a new customer email when no account or active invitation matches', async () => {
-      vi.mocked(prisma.user.findFirst).mockResolvedValue(null);
-      vi.mocked(prisma.adminInvitation.findFirst).mockResolvedValue(null);
+      vi.mocked(prisma.user.findFirst).mockResolvedValueOnce(null).mockResolvedValueOnce(null);
+      vi.mocked(prisma.adminInvitation.findFirst).mockResolvedValueOnce(null);
       const result = await authService.registerCustomer(' New@Example.com ', 'password123', 'John', 'Doe');
       expect(result.requiresVerification).toBe(true);
       expect(prisma.pendingRegistration.upsert).toHaveBeenCalledWith(expect.objectContaining({ where: { email: 'new@example.com' } }));
@@ -534,7 +551,8 @@ describe('AuthService', () => {
       const validHash = await hashPassword('password123');
       vi.mocked(prisma.user.findUnique)
         .mockResolvedValueOnce({ ...mockUser, passwordHash: validHash } as unknown as User)
-        .mockResolvedValueOnce({ passwordHash: validHash } as unknown as User); // latest hash re-read under the lifecycle lock
+        .mockResolvedValueOnce({ passwordHash: validHash } as unknown as User) // latest hash re-read under the lifecycle lock
+        .mockResolvedValueOnce({ ...mockUser, passwordHash: validHash } as unknown as User); // notification auth-method lookup
       vi.mocked(prisma.refreshToken.updateMany).mockResolvedValueOnce({ count: 4 });
 
       await authService.changePassword(mockUser.id, 'password123', 'newpassword456');
@@ -575,11 +593,20 @@ describe('AuthService', () => {
 
     it('should reject rotation and prevent successor insertion when racing password change commits first', async () => {
       vi.mocked(prisma.refreshToken.findUnique)
-        .mockResolvedValueOnce(activeRow({ tokenHash: sha(rawToken) }))
-        .mockResolvedValueOnce({ userId: mockUser.id, familyId: FAMILY_ID, replacedByTokenHash: null } as unknown as RefreshToken);
+        .mockResolvedValueOnce(activeRow({ tokenHash: sha(rawToken) }));
       vi.mocked(prisma.user.findUnique).mockResolvedValueOnce(mockUser as unknown as User);
       // Racing password change committed first: the token is no longer eligible inside our transaction
-      vi.mocked(prisma.refreshToken.findFirst).mockResolvedValueOnce(null);
+      const transaction = {
+        $executeRaw: vi.fn().mockResolvedValue(1),
+        $queryRaw: vi.fn().mockResolvedValue([]),
+        refreshToken: {
+          findFirst: vi.fn().mockResolvedValue(null),
+          updateMany: vi.fn(),
+          create: vi.fn(),
+        },
+      };
+      vi.mocked(prisma.$transaction).mockImplementationOnce(async (callback) =>
+        (callback as unknown as (tx: typeof transaction) => Promise<unknown>)(transaction) as never);
 
       await expect(authService.refreshSession(rawToken, 'customer')).rejects.toMatchObject({
         statusCode: 401,
