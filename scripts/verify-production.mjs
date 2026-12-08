@@ -1,3 +1,5 @@
+import { customerRefreshCookie } from './lib/production-smoke-auth.mjs';
+
 const VERCEL_URL = (process.env.VERCEL_URL || 'https://electrohub-commerce.vercel.app').replace(/\/+$/, '');
 const RENDER_URL = (process.env.RENDER_URL || 'https://electrohub-api-0ub1.onrender.com').replace(/\/+$/, '');
 const CUSTOMER_SMOKE_EMAIL = process.env.CUSTOMER_SMOKE_EMAIL || '';
@@ -160,17 +162,22 @@ async function run() {
       } else {
         const loginData = await loginRes.json();
         const token = loginData?.data?.accessToken || loginData?.accessToken;
-        const pushRes = await fetchWithRetry(`${VERCEL_URL}/api/auth/customer/push`, {
-          headers: { Authorization: `Bearer ${token}` },
-        });
-        const pushData = await pushRes.json();
-        const d = pushData?.data;
-        const ok = pushRes.status === 200 && d?.available === true && d?.availability === 'ready' && Boolean(d?.publicKey);
-        record(
-          'Push VAPID config (authenticated customer)',
-          ok,
-          `HTTP ${pushRes.status}, availability=${d?.availability}, issues=${JSON.stringify(d?.configurationIssues || [])}`
-        );
+        const customerCookie = customerRefreshCookie(loginRes.headers);
+        if (!token || !customerCookie) {
+          record('Push VAPID config (authenticated customer)', false, 'Customer login response omitted required session credentials');
+        } else {
+          const pushRes = await fetchWithRetry(`${VERCEL_URL}/api/auth/customer/push`, {
+            headers: { Authorization: `Bearer ${token}`, Cookie: customerCookie },
+          });
+          const pushData = await pushRes.json();
+          const d = pushData?.data;
+          const ok = pushRes.status === 200 && d?.available === true && d?.availability === 'ready' && Boolean(d?.publicKey);
+          record(
+            'Push VAPID config (authenticated customer)',
+            ok,
+            `HTTP ${pushRes.status}, availability=${d?.availability}, issues=${JSON.stringify(d?.configurationIssues || [])}`
+          );
+        }
       }
     } catch (err) {
       record('Push VAPID config (authenticated customer)', false, err.message);
