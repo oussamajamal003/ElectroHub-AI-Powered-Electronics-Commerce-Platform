@@ -316,7 +316,7 @@ export function AdminLoginPage() {
                 error={emailError}
                 fullWidth
                 disabled={isLoading}
-                placeholder="admin@electrohub.com"
+                placeholder="Enter your email address"
                 autoComplete="email"
               />
             </div>

@@ -1,4 +1,4 @@
-import { act, render, screen } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { MemoryRouter } from 'react-router-dom';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
@@ -38,6 +38,21 @@ it('a never-confirmed purchase opened from Check payment status shows Payment fa
   expect(screen.queryByText(/was declined/)).not.toBeInTheDocument();
   expect(screen.getByRole('button', { name: 'Try Again' })).toBeEnabled();
   expect(screen.queryByText(/Not completed|Restore items|closed before payment completed/)).not.toBeInTheDocument();
+});
+
+it('explicitly reconciles the saved attempt before refreshing its status, without creating or submitting a payment', async () => {
+  const unresolved = { attemptId, state: 'INCIDENT' as const, classification: 'UNKNOWN' as const, providerStatus: 'requires_capture',
+    failureCode: 'PAYMENT_PROVIDER_UNKNOWN', submittedAt: '2026-12-03T10:00:00Z', scope: 'CART_CHECKOUT' as const,
+    recoveryActive: false, retryAllowed: false, total: '39.00', currency: 'USD', orderReference: null, committed: false,
+    confirmation: null, recoveryRemainder: null };
+  vi.mocked(apiClient).mockResolvedValue({ data: unresolved });
+  show();
+  const button = await screen.findByRole('button', { name: 'Check again' });
+  fireEvent.click(button);
+  await waitFor(() => expect(apiClient).toHaveBeenCalledWith(`${'/api/checkout/payment-attempts'}/${attemptId}/reconcile`, { method: 'POST', data: {} }));
+  await waitFor(() => expect(vi.mocked(apiClient).mock.calls.filter(([url, options]) =>
+    url === `/api/checkout/payment-attempts/${attemptId}` && !options?.method).length).toBeGreaterThan(1));
+  expect(vi.mocked(apiClient).mock.calls.some(([url]) => url.endsWith('/submit') || url.endsWith('/capture'))).toBe(false);
 });
 
 // Task 03.6: Check payment status opens at once with the saved purchase (product, quantity, total) while the first status read is in flight.

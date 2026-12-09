@@ -6,9 +6,9 @@ import { brevoProvider, type BrevoProvider } from '../integrations/brevo/brevo.p
 import { AppError } from '../middleware/errorHandler.js';
 import { recordAdminAudit } from './admin-audit.js';
 import { orderReference } from './commerce-email.domain.js';
-import { trustedOrigin } from './commerce-email.config.js';
 import { parseOrThrow } from './store-settings.service.js';
 import { logSafely } from '../utils/logger.js';
+import { resolveCustomerEmailOrigin } from '../emails/customer-origin.js';
 
 /**
  * Task 05.2 operational administrator email. Only two events exist: an order whose payment was authoritatively confirmed, and an
@@ -49,10 +49,14 @@ ${renderEmailHeader()}<p style="font-size:12px;font-weight:600;letter-spacing:.0
 <p style="font-size:12px;color:#94a3b8;margin-top:24px">${escapeHtml(footer)}</p></div></body></html>`;
 
 /** A fixed Admin Orders route on a trusted configured frontend origin; neither value can select a host or redirect target. */
-export function adminOrderUrl(reference: string, configuredOrigin = process.env.COMMERCE_EMAIL_ORIGIN?.trim() || process.env.FRONTEND_URL ||
-  (process.env.NODE_ENV === 'production' ? undefined : 'http://localhost:3000'), nodeEnv = process.env.NODE_ENV ?? 'development'): string | null {
+export function adminOrderUrl(reference: string, configuredOrigin = process.env.COMMERCE_EMAIL_ORIGIN?.trim() || process.env.FRONTEND_URL,
+  nodeEnv = process.env.NODE_ENV ?? 'development'): string | null {
   if (!ORDER_REFERENCE.test(reference)) return null;
-  const origin = trustedOrigin(configuredOrigin, nodeEnv);
+  const origin = resolveCustomerEmailOrigin({
+    ...process.env,
+    ...(configuredOrigin ? { COMMERCE_EMAIL_ORIGIN: configuredOrigin } : {}),
+    NODE_ENV: nodeEnv,
+  });
   if (!origin) return null;
   const url = new URL('/admin/orders', origin);
   url.searchParams.set('q', reference);

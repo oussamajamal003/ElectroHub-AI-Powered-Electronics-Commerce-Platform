@@ -40,34 +40,33 @@ export class AuthService {
    */
   async registerCustomer(email: string, passwordPlain: string, firstName: string, lastName: string) {
     const normalizedEmail = normalizeEmail(email);
-    const existing = await this.repository.findUserByEmail(normalizedEmail);
-    if (existing) {
-      throw new Error('Email already registered');
+    if (await this.repository.isEmailUnavailableForCustomerRegistration(normalizedEmail)) {
+      // Keep registration conflicts uniform so this public endpoint does not disclose account roles or invitation state.
+      throw new AppError('An account with this email already exists. Please sign in or use the password recovery option.', 409, 'EMAIL_ALREADY_REGISTERED');
     }
 
     const passwordHash = await hashPassword(passwordPlain);
-    const user = await this.repository.createCustomerUser(normalizedEmail, passwordHash, firstName, lastName);
-    
-    const code = await otpService.createChallenge(user.id, user.email, OtpPurpose.EMAIL_VERIFICATION);
+    const pending = await otpService.createPendingRegistrationChallenge(normalizedEmail, passwordHash, firstName, lastName);
+
     let delivered = false;
     try {
-      delivered = await emailService.sendAccountVerificationOtp(user.email, code, user.id);
+      delivered = await emailService.sendAccountVerificationOtp(pending.email, pending.code);
     } catch {
       logger.error('Registration verification delivery exception', {
-        userId: user.id,
+        pendingRegistrationId: pending.id,
         error: 'verification_delivery_failed',
       });
       delivered = false;
     }
-    if (!delivered) logger.error('Registration verification delivery failed', { userId: user.id });
+    if (!delivered) logger.error('Registration verification delivery failed', { pendingRegistrationId: pending.id });
 
     return {
       message: delivered
         ? 'Registration successful. Please verify your email.'
-        : 'Account created, but we could not send the verification code. Please request a new code shortly.',
+        : 'Verification code could not be sent. Please request a new code shortly.',
       requiresVerification: true,
       deliveryFailed: !delivered,
-      email: user.email,
+      email: pending.email,
     };
   }
 
@@ -127,6 +126,19 @@ export class AuthService {
    */
   async verifyRegistrationOtp(email: string, code: string) {
     const normalizedEmail = normalizeEmail(email);
+
+    const pendingResult = await otpService.verifyPendingRegistrationOtp(normalizedEmail, code);
+    if (pendingResult.outcome === 'VERIFIED' && pendingResult.userId) {
+      const verifiedUser = await this.repository.findUserById(pendingResult.userId);
+      if (!verifiedUser || !verifiedUser.isActive || !verifiedUser.emailVerifiedAt) {
+        throw new OtpVerificationError('OTP_INVALID');
+      }
+      return this.createSession(verifiedUser);
+    }
+    if (pendingResult.outcome !== 'VERIFIED' && pendingResult.outcome !== 'OTP_INVALID') {
+      throw new OtpVerificationError(pendingResult.outcome);
+    }
+
     const user = await this.repository.findUserByEmail(normalizedEmail) ?? await this.repository.findUserByPendingEmail(normalizedEmail);
     if (!user || !user.isActive) {
       throw new OtpVerificationError('OTP_INVALID');
@@ -540,6 +552,16 @@ export class AuthService {
    */
   async resendVerification(email: string) {
     const normalizedEmail = normalizeEmail(email);
+    const pendingResend = await otpService.resendPendingRegistrationOtp(normalizedEmail);
+    if (pendingResend.found) {
+      return {
+        message: GENERIC_OTP_ACKNOWLEDGEMENT,
+        success: true,
+        expiresAt: new Date(Date.now() + OTP_CONFIG.TTL_MS),
+        resendAvailableAt: pendingResend.resendAvailableAt!,
+      };
+    }
+
     const generic = {
       message: GENERIC_OTP_ACKNOWLEDGEMENT,
       success: true,

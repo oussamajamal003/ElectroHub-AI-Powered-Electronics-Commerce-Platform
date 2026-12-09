@@ -194,7 +194,7 @@ export function CustomerHeader({ cartCount: countOverride, wishlistCount: wishli
                   </button>
                   </Tooltip>
 
-                  <ThemeToggle className={styles.iconButton} />
+                  <ThemeToggle className={`${styles.iconButton} ${styles.headerThemeToggle}`} />
 
                   {!isAdmin && (
                     <>
@@ -300,6 +300,9 @@ export function CustomerHeader({ cartCount: countOverride, wishlistCount: wishli
                             <UserIcon size={15} aria-hidden="true" />
                             <span>My Profile</span>
                           </Link>
+                        </DropdownMenuItem>
+                        <DropdownMenuItem asChild>
+                          <ThemeToggle className={styles.smallMobileThemeToggle} iconSize={15} showModeLabel />
                         </DropdownMenuItem>
                         <DropdownMenuItem asChild>
                           <Link to="/orders" className={styles.dropdownLink}>

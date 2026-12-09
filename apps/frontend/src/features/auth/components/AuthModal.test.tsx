@@ -74,6 +74,21 @@ describe('AuthModal Component', () => {
     expect(document.body.textContent).not.toContain('opaque-challenge-token');
   });
 
+  it('uses the safe registration conflict message and does not expose account-role details', async () => {
+    mockRegister.mockRejectedValue(new ApiError(409,
+      'An account with this email already exists. Please sign in or use the password recovery option.',
+      { error: { code: 'EMAIL_ALREADY_REGISTERED' } }, 'EMAIL_ALREADY_REGISTERED'));
+    render(<AuthModal open onOpenChange={mockOnOpenChange} initialMode="register" />);
+    fireEvent.change(screen.getByLabelText(/Full Name/i), { target: { value: 'Jane Smith' } });
+    fireEvent.change(screen.getByLabelText(/Email Address/i), { target: { value: 'jane@example.com' } });
+    fireEvent.change(screen.getByLabelText(/^Password$/i), { target: { value: 'password123' } });
+    fireEvent.change(screen.getByLabelText(/^Confirm Password$/i), { target: { value: 'password123' } });
+    fireEvent.submit(screen.getByRole('button', { name: /^Create Account$/i }).closest('form')!);
+    expect(await screen.findByRole('alert')).toHaveTextContent('An account with this email already exists. Please sign in or use the password recovery option.');
+    expect(screen.queryByText(/administrator|Admin Portal/i)).not.toBeInTheDocument();
+    expect(screen.queryByRole('link', { name: /Admin sign-in/i })).not.toBeInTheDocument();
+  });
+
   it('preserves unfinished register values across an unauthenticated close and reopen', async () => {
     const user = userEvent.setup();
     const view = render(<AuthModal open onOpenChange={mockOnOpenChange} initialMode="register" />);

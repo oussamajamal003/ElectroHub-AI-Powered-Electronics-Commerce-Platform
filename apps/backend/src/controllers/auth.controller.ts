@@ -46,7 +46,7 @@ function respondWithOtpDeliveryError(error: unknown, res: Response): boolean {
  * Helper to set HttpOnly cookie securely.
  */
 function cookieOptions(path: string) {
-  return { httpOnly: true, secure: process.env.NODE_ENV === 'production', sameSite: 'lax' as const, path };
+  return { httpOnly: true, secure: process.env.NODE_ENV === 'production', sameSite: process.env.NODE_ENV === 'production' ? 'none' as const : 'lax' as const, path };
 }
 function retireLegacyCookies(res: Response) {
   for (const path of ['/api/auth', '/api/auth/refresh']) res.clearCookie('electrohub_refresh', cookieOptions(path));
@@ -82,8 +82,8 @@ export const register = async (req: Request, res: Response, next: NextFunction) 
     if (error instanceof ZodError) {
       return res.status(400).json({ error: 'Validation failed', details: error.issues });
     }
-    if (error instanceof Error && error.message === 'Email already registered') {
-      return res.status(409).json({ error: 'Email already registered' });
+    if (error instanceof AppError && error.code === 'EMAIL_ALREADY_REGISTERED') {
+      return res.status(409).json({ error: { code: error.code, message: error.message } });
     }
     next(error);
   }

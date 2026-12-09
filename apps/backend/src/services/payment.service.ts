@@ -25,6 +25,23 @@ import { PaymentSetupTiming, PAYMENT_SETUP_TRANSACTION_MAX_WAIT_MS, PAYMENT_SETU
   PAYMENT_TRANSACTION_MAX_WAIT_MS, PAYMENT_TRANSACTION_TIMEOUT_MS, paymentOperation, paymentTransactionEntered } from './payment.setup-timing.js';
 
 const attemptInclude = { items: { orderBy: { productId: 'asc' as const } } } satisfies Prisma.PaymentAttemptInclude;
+const safeDiagnosticIdentifier = (value: unknown) => typeof value === 'string' && /^[A-Za-z0-9_$.-]{1,100}$/.test(value) ? value : null;
+function diagnosticErrorClass(error: unknown) {
+  return error && typeof error === 'object' ? safeDiagnosticIdentifier((error as { constructor?: { name?: unknown } }).constructor?.name) ?? 'Error' : 'NonError';
+}
+function diagnosticDatabaseCode(error: unknown) {
+  if (!error || typeof error !== 'object') return null;
+  const value = error as { code?: unknown; meta?: { code?: unknown } };
+  const direct = safeDiagnosticIdentifier(value.code);
+  const nested = safeDiagnosticIdentifier(value.meta?.code);
+  const code = direct ?? nested;
+  return code && /^(?:P\d{4}|[0-9A-Z]{5})$/.test(code) ? code : null;
+}
+function diagnosticConstraintName(error: unknown) {
+  if (!error || typeof error !== 'object') return null;
+  const meta = (error as { meta?: { constraint?: unknown } }).meta;
+  return safeDiagnosticIdentifier(meta?.constraint);
+}
 // Status projection uses scalar purchase facts and work state, never line items.
 // Loading those items adds a hosted-DB round trip to every Checkout poll.
 const statusInclude = { work: true } satisfies Prisma.PaymentAttemptInclude;
@@ -1285,21 +1302,42 @@ export class PaymentService {
     verifyBinding(attempt, intent);
     if (intent.status !== 'succeeded' || intent.received !== attempt.amountCents) throw new AppError('Payment is pending.', 409, 'PAYMENT_PENDING');
     let firstPaidOrderId: string | null = null;
-    const emails = await this.fenced(attempt.id, token, async (tx, latest) => {
-      if (!latest.orderId || latest.compensatedAt || latest.refundId) throw new AppError('Payment requires recovery.', 409, 'PAYMENT_RECOVERY_PENDING');
-      // A replayed finalization keeps the first successful payment time (it is also the email events' occurredAt).
-      const prior = await tx.payment.findUnique({ where: { orderId: latest.orderId }, select: { paidAt: true, status: true } });
-      const paidAt = prior?.status === 'SUCCEEDED' && prior.paidAt ? prior.paidAt : new Date();
-      // Only the first successful transition notifies administrators; a replayed finalization does not.
-      firstPaidOrderId = prior?.status === 'SUCCEEDED' ? null : latest.orderId;
-      await tx.payment.update({ where: { orderId: latest.orderId }, data: { status: 'SUCCEEDED', paidAt, failureReason: null,
-        cardBrand: intent.card?.brand ?? null, cardLast4: intent.card?.last4 ?? null } });
-      await tx.order.update({ where: { id: latest.orderId }, data: { status: 'CONFIRMED' } });
-      await tx.paymentAttempt.update({ where: { id: latest.id }, data: { state: 'PAID', providerStatus: 'succeeded', activeCartId: null, failureCode: null } });
-      // Task 03.8: both confirmation events commit atomically with this finalization (never sent here). An unexpected insert
-      // failure rolls the whole finalization back; durable recovery then re-reads the already captured intent (no new charge).
-      return enqueuePaymentSucceeded(tx, { orderId: latest.orderId, paidAt, card: intent.card });
-    });
+    let finalizationStage = 'fence_and_lock';
+    let emails: Awaited<ReturnType<typeof enqueuePaymentSucceeded>>;
+    try {
+      emails = await this.fenced(attempt.id, token, async (tx, latest) => {
+        finalizationStage = 'attempt_state_validation';
+        if (!latest.orderId || latest.compensatedAt || latest.refundId) throw new AppError('Payment requires recovery.', 409, 'PAYMENT_RECOVERY_PENDING');
+        finalizationStage = 'payment_row_read';
+        // A replayed finalization keeps the first successful payment time (it is also the email events' occurredAt).
+        const prior = await tx.payment.findUnique({ where: { orderId: latest.orderId }, select: { paidAt: true, status: true } });
+        const paidAt = prior?.status === 'SUCCEEDED' && prior.paidAt ? prior.paidAt : new Date();
+        // Only the first successful transition notifies administrators; a replayed finalization does not.
+        firstPaidOrderId = prior?.status === 'SUCCEEDED' ? null : latest.orderId;
+        finalizationStage = 'payment_row_update';
+        await tx.payment.update({ where: { orderId: latest.orderId }, data: { status: 'SUCCEEDED', paidAt, failureReason: null,
+          cardBrand: intent.card?.brand ?? null, cardLast4: intent.card?.last4 ?? null } });
+        finalizationStage = 'order_row_update';
+        await tx.order.update({ where: { id: latest.orderId }, data: { status: 'CONFIRMED' } });
+        finalizationStage = 'payment_attempt_update';
+        await tx.paymentAttempt.update({ where: { id: latest.id }, data: { state: 'PAID', providerStatus: 'succeeded', activeCartId: null, failureCode: null } });
+        // Task 03.8: both confirmation events commit atomically with this finalization (never sent here). An unexpected insert
+        // failure rolls the whole finalization back; durable recovery then re-reads the already captured intent (no new charge).
+        finalizationStage = 'email_outbox_enqueue';
+        const created = await enqueuePaymentSucceeded(tx, { orderId: latest.orderId, paidAt, card: intent.card }, stage => { finalizationStage = stage; });
+        finalizationStage = 'transaction_commit';
+        return created;
+      });
+    } catch (error) {
+      logSafely('error', 'Verified payment finalization transaction failed.', {
+        event: 'payment.finalization.failed', attemptId: attempt.id, orderId: attempt.orderId, providerIntentId: intent.id,
+        stage: finalizationStage, exceptionClass: diagnosticErrorClass(error), databaseCode: diagnosticDatabaseCode(error),
+        constraintName: diagnosticConstraintName(error), outcome: finalizationStage === 'transaction_commit' ? 'commit_outcome_unknown' : 'transaction_rolled_back',
+        leaseId: token, workerInstanceId: logContext.getStore()?.workerInstanceId ?? null,
+        correlationId: logContext.getStore()?.requestId ?? null,
+      });
+      throw error;
+    }
     logCreatedEvents(emails);
     // After commit only: fire-and-forget, cannot change or fail the payment outcome.
     if (firstPaidOrderId) adminNotifications.notifyOrderPaid(firstPaidOrderId);

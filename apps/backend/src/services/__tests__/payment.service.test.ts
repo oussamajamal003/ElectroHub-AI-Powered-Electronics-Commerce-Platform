@@ -915,6 +915,29 @@ describe('Durable payment processor (mocked DB/provider; not real transaction pr
     expect(db.payment.update).toHaveBeenCalledWith(expect.objectContaining({ data: expect.objectContaining({ status: 'SUCCEEDED', cardLast4: '4242' }) }));
     expect(attempt.state).toBe('PAID'); expect(attempt.activeCartId).toBeNull(); expect(work.state).toBe('DONE');
   });
+  it('reports the exact finalization stage and sanitized database error while preserving retryability', async () => {
+    service = new PaymentService(db as unknown as PrismaClient, provider, undefined, () => ({
+      allowed: true, target: 'disposable', identity: 'unit-test-only', reason: 'disposable-target',
+    }));
+    Object.assign(attempt, { state: 'CAPTURE_PENDING', orderId: 'order', submittedAt: new Date() });
+    Object.assign(intent, { status: 'succeeded', received: 1999, methodType: 'card' });
+    const failure = new Prisma.PrismaClientKnownRequestError('database failure with private metadata', {
+      code: 'P2002', clientVersion: 'test', meta: { constraint: 'payments_providerPaymentId_key', message: 'must never be logged' },
+    });
+    db.payment.update.mockRejectedValueOnce(failure);
+    const errorLog = vi.spyOn(logger, 'error');
+
+    await service.process(id);
+
+    const calls = errorLog.mock.calls as unknown as Array<[string, Record<string, unknown>]>;
+    const diagnostic = calls.map(([message, fields]) => ({ message, fields }))
+      .find(entry => entry.fields.event === 'payment.finalization.failed');
+    expect(diagnostic?.fields).toMatchObject({ stage: 'payment_row_update', exceptionClass: 'PrismaClientKnownRequestError',
+      databaseCode: 'P2002', constraintName: 'payments_providerPaymentId_key', outcome: 'transaction_rolled_back' });
+    expect(JSON.stringify(diagnostic)).not.toContain('private metadata');
+    expect(attempt.state).toBe('CAPTURE_PENDING'); expect(work.state).toBe('READY');
+    expect(provider.create).not.toHaveBeenCalled(); expect(provider.capture).not.toHaveBeenCalled();
+  });
   it('does not repeat effects after a resolved paid outcome', async () => {
     attempt.state = 'PAID'; await service.process(id);
     expect(provider.retrieve).not.toHaveBeenCalled(); expect(provider.capture).not.toHaveBeenCalled(); expect(commit).not.toHaveBeenCalled();

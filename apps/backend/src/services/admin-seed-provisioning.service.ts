@@ -1,5 +1,4 @@
 import { AdminActivationPurpose, AdminActivationStatus, AdminInvitationDelivery, Prisma } from '@prisma/client';
-import { env } from '../config/env.js';
 import { AppError } from '../middleware/errorHandler.js';
 import { prisma } from '../lib/prisma.js';
 import { ADMIN_AUTH_TX } from '../lib/transaction-options.js';
@@ -8,6 +7,7 @@ import { PROVISIONABLE_SEED_EMAILS } from '../utils/admin-seed.js';
 import { recordAdminAudit } from './admin-audit.js';
 import { randomToken, sha256Hex } from './admin-crypto.js';
 import { adminMfaService } from './admin-mfa.service.js';
+import { resolveCustomerEmailOrigin } from '../emails/customer-origin.js';
 
 /**
  * Task 05.2 operator provisioning of SEEDED development administrators that have no deliverable mailbox (admin1–2@electrohub.com).
@@ -30,7 +30,9 @@ const DELETED_EMAIL = /^deleted-admin-.+@deleted\.invalid$/;
 
 /** One-time setup link (token in the URL fragment, which browsers never send in requests or referrers). */
 export function provisioningLink(token: string): string {
-  return `${(env.FRONTEND_URL || 'http://localhost:3000').replace(/\/$/, '')}/admin/provision#token=${encodeURIComponent(token)}`;
+  const origin = resolveCustomerEmailOrigin();
+  if (!origin) throw new Error('CUSTOMER_EMAIL_ORIGIN_UNAVAILABLE');
+  return `${origin}/admin/provision#token=${encodeURIComponent(token)}`;
 }
 
 export class SeedProvisioningError extends Error {
@@ -174,7 +176,9 @@ export async function authorizeSeedProvisioning(target: Target, approval: Operat
 
 /** One-time forgot-password link carrying the operator recovery proof (fragment only: never sent to servers or referrers). */
 export function passwordRecoveryLink(token: string): string {
-  return `${(env.FRONTEND_URL || 'http://localhost:3000').replace(/\/$/, '')}/admin/forgot-password#seed-recovery=${encodeURIComponent(token)}`;
+  const origin = resolveCustomerEmailOrigin();
+  if (!origin) throw new Error('CUSTOMER_EMAIL_ORIGIN_UNAVAILABLE');
+  return `${origin}/admin/forgot-password#seed-recovery=${encodeURIComponent(token)}`;
 }
 
 /**

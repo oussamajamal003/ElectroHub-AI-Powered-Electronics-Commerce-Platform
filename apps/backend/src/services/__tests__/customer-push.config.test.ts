@@ -12,10 +12,15 @@ describe('push configuration and real transport encoding (no network sends)', ()
       WEB_PUSH_VAPID_SUBJECT: 'mailto:qa@example.invalid' };
     expect(pushConfig(source).enabled).toBe(true);
     expect(pushConfig(source).availability).toBe('ready');
+    expect(pushConfig(source).configurationIssues).toEqual([]);
     expect(pushConfig({ ...source, CUSTOMER_PUSH_ENABLED: 'false' }).enabled).toBe(false);
     expect(pushConfig({ ...source, CUSTOMER_PUSH_ENABLED: 'false' }).availability).toBe('disabled');
+    expect(pushConfig({ ...source, CUSTOMER_PUSH_ENABLED: 'false' }).configurationIssues).toEqual(['CUSTOMER_PUSH_ENABLED']);
     expect(pushConfig({ ...source, WEB_PUSH_VAPID_PRIVATE_KEY: '' }).enabled).toBe(false);
     expect(pushConfig({ ...source, WEB_PUSH_VAPID_PRIVATE_KEY: generateVAPIDKeys().privateKey }).availability).toBe('misconfigured');
+    expect(pushConfig({ ...source, WEB_PUSH_VAPID_PRIVATE_KEY: '' }).configurationIssues).toContain('WEB_PUSH_VAPID_PRIVATE_KEY');
+    expect(pushConfig({ ...source, WEB_PUSH_VAPID_PRIVATE_KEY: generateVAPIDKeys().privateKey }).configurationIssues)
+      .toContain('WEB_PUSH_VAPID_PUBLIC_KEY and WEB_PUSH_VAPID_PRIVATE_KEY (must be a matching pair)');
     expect(pushDispatchAllowed({ kind: 'disposable', identity: 'test' }, source)).toBe(true);
     expect(pushDispatchAllowed({ kind: 'dev', identity: 'shared' }, source)).toBe(false);
     expect(pushDispatchAllowed({ kind: 'dev', identity: 'shared' }, { ...source, CUSTOMER_PUSH_APPROVED_TARGET: 'shared' })).toBe(true);

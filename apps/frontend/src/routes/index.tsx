@@ -2,26 +2,21 @@ import { lazy, Suspense, useEffect, useRef, useState } from 'react';
 import { Routes, Route, Outlet, useLocation } from 'react-router-dom';
 import { QueryClientProvider } from '@tanstack/react-query';
 import { adminQueryClient } from '@/lib/query';
-import { NotFoundPage } from '../pages/NotFoundPage';
 import { WishlistProvider } from '@/features/wishlist/WishlistProvider';
-import { WishlistPage } from '@/pages/customer/WishlistPage';
 import { AdminAuthProvider, AuthProvider } from '@/features/auth/context/AuthContext';
 import { CartProvider } from '@/features/cart/CartProvider';
 import { CustomerLayout } from '@/layouts/CustomerLayout';
-import { AdminLayout } from '@/layouts/AdminLayout';
 import { AdminPageSkeleton } from '@/features/admin/shared/AdminUi';
 import { AdministratorsAccessGate } from '@/pages/admin/AdministratorsAccessGate';
 import { ProtectedRoute } from '@/components/layout/ProtectedRoute/ProtectedRoute';
 import { ElectroHubLoader } from '@/components/ui/ElectroHubLoader/ElectroHubLoader';
 import { CheckoutDraftSession } from '@/features/checkout/CheckoutDraftSession';
 import { PaymentLockProvider } from '@/features/checkout/PaymentLockContext';
-import { OrdersPage } from '@/pages/customer/OrdersPage';
 import { useCart } from '@/features/cart/context';
 import { CustomerAccountSkeleton } from '@/features/account/AccountSkeleton';
 import { DetailsSkeleton } from '@/features/orders/OrderDetailsSkeleton';
 import { TrackingSkeleton } from '@/features/delivery/TrackingSkeleton';
 import orderStyles from '@/features/orders/Orders.module.scss';
-import { CookiePolicy } from '@/features/privacy/CookiePolicy';
 
 function CartRouteValidation() {
   const { isMutating, validateRoute } = useCart();
@@ -43,6 +38,11 @@ function CartRouteValidation() {
 const HomePage = lazy(() => import('../pages/HomePage').then(module => ({ default: module.HomePage })));
 const AboutPage = lazy(() => import('../pages/AboutPage').then(module => ({ default: module.AboutPage })));
 const ContactPage = lazy(() => import('../pages/ContactPage').then(module => ({ default: module.ContactPage })));
+const CookiePolicy = lazy(() => import('@/features/privacy/CookiePolicy').then(module => ({ default: module.CookiePolicy })));
+const NotFoundPage = lazy(() => import('../pages/NotFoundPage').then(module => ({ default: module.NotFoundPage })));
+const WishlistPage = lazy(() => import('@/pages/customer/WishlistPage').then(module => ({ default: module.WishlistPage })));
+const OrdersPage = lazy(() => import('@/pages/customer/OrdersPage').then(module => ({ default: module.OrdersPage })));
+const AdminLayout = lazy(() => import('@/layouts/AdminLayout').then(module => ({ default: module.AdminLayout })));
 const SearchPage = lazy(() => import('@/features/search/SearchPage').then(module => ({ default: module.SearchPage })));
 const ProductDetailPage = lazy(() => import('../pages/customer/ProductDetailPage').then(module => ({ default: module.ProductDetailPage })));
 const CartPage = lazy(() => import('../pages/customer/CartPage').then(module => ({ default: module.CartPage })));
@@ -107,13 +107,13 @@ export function AppRoutes() {
           <Route path="/" element={route(<HomePage />)} />
           <Route path="/about" element={route(<AboutPage />)} />
           <Route path="/contact" element={route(<ContactPage />)} />
-          <Route path="/cookie-policy" element={<CookiePolicy />} />
+          <Route path="/cookie-policy" element={route(<CookiePolicy />)} />
           <Route path="/search" element={route(<SearchPage />)} />
           <Route path="/products" element={route(<SearchPage catalog />)} />
           <Route path="/products/:slug" element={route(<ProductDetailPage />)} />
           <Route path="/cart" element={route(<CartPage />)} />
           <Route path="/wishlist" element={route(<WishlistPage />)} />
-          <Route path="/orders" element={<OrdersPage />} />
+          <Route path="/orders" element={route(<OrdersPage />)} />
           {/* Same session boundary as /orders (sign-in card for guests); ownership is enforced by the API. */}
           <Route path="/orders/:orderReference" element={route(<OrderDetailsPage />, <div className={orderStyles.page}><DetailsSkeleton /></div>)} />
           {/* Task 04.5: same session boundary; the API enforces ownership (identical 404 for other customers). */}
@@ -146,7 +146,7 @@ export function AppRoutes() {
         {/* Admin Protected Routes */}
         {/* Task 05.1: deep links survive sign-in (preserveReturnPath); signing out returns to the admin login, not the storefront. */}
         <Route element={<ProtectedRoute requiredRole="ADMIN" redirectTo="/admin/login" preserveReturnPath logoutRedirectTo="/admin/login" />}>
-          <Route element={<AdminLayout />}>
+          <Route element={route(<AdminLayout />)}>
             <Route path="/admin" element={adminRoute(<AdminDashboardPage />)} />
             <Route path="/admin/products" element={adminRoute(<AdminCatalogProductsPage />)} />
             <Route path="/admin/products/new" element={adminRoute(<AdminProductFormPage />)} />
@@ -174,7 +174,7 @@ export function AppRoutes() {
         </Route>
 
         {/* Fallback */}
-        <Route path="*" element={<NotFoundPage />} />
+        <Route path="*" element={route(<NotFoundPage />)} />
       </Routes>
       </PaymentLockProvider>
       </WishlistProvider>

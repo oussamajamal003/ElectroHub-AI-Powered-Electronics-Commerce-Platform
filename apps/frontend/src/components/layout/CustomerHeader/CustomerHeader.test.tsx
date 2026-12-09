@@ -526,6 +526,38 @@ describe('CustomerHeader', () => {
     expect(screen.queryByRole('menuitem', { name: 'Admin Console' })).not.toBeInTheDocument();
   });
 
+  it('places the small-mobile theme toggle above My Orders and switches both themes', async () => {
+    session('CUSTOMER');
+    window.localStorage.setItem('electrohub:theme:customer', 'light');
+    document.documentElement.setAttribute('data-theme', 'light');
+    render(<BrowserRouter><ThemeProvider><CustomerHeader /></ThemeProvider></BrowserRouter>);
+
+    const trigger = screen.getByRole('button', { name: 'Account menu for Ada Min' });
+    trigger.focus();
+    fireEvent.keyDown(trigger, { key: 'Enter' });
+    const orders = await screen.findByRole('menuitem', { name: 'My Orders' });
+    const darkMode = await screen.findByRole('menuitem', { name: 'Switch to dark mode' });
+    expect(darkMode.compareDocumentPosition(orders) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(darkMode).toHaveTextContent('Dark Mode');
+    expect(darkMode.querySelector('svg')).toHaveClass('lucide-moon');
+    expect(darkMode.querySelector('svg')).toHaveAttribute('width', '15');
+
+    fireEvent.click(darkMode);
+    await waitFor(() => expect(document.documentElement).toHaveAttribute('data-theme', 'dark'));
+
+    trigger.focus();
+    fireEvent.keyDown(trigger, { key: 'Enter' });
+    const lightMode = await screen.findByRole('menuitem', { name: 'Switch to light mode' });
+    expect(lightMode).toHaveTextContent('Light Mode');
+    expect(lightMode.querySelector('svg')).toHaveClass('lucide-sun');
+    expect(lightMode.querySelector('svg')).toHaveAttribute('width', '15');
+    fireEvent.click(lightMode);
+    await waitFor(() => expect(document.documentElement).toHaveAttribute('data-theme', 'light'));
+
+    document.documentElement.removeAttribute('data-theme');
+    window.localStorage.clear();
+  });
+
   it('offers the shared theme toggle beside the utility icons for customers (dark-mode task)', () => {
     document.documentElement.setAttribute('data-theme', 'dark');
     window.localStorage.setItem('electrohub:theme:customer', 'dark');

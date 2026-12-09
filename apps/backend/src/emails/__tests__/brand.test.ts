@@ -15,10 +15,17 @@ type Sent = { to: string; subject: string; htmlContent: string; textContent?: st
 const sent: Sent[] = [];
 const provider = { sendTransactionalEmail: vi.fn(async (message: Sent) => { sent.push(message); return { success: true, messageId: 'm-1' }; }) };
 
-beforeAll(() => { vi.stubEnv('FRONTEND_URL', ORIGIN); vi.stubEnv('COMMERCE_EMAIL_ORIGIN', ''); vi.stubEnv('EMAIL_LOGO_URL', ''); });
+beforeAll(() => { vi.stubEnv('FRONTEND_URL', ORIGIN); vi.stubEnv('COMMERCE_EMAIL_ORIGIN', ORIGIN); vi.stubEnv('EMAIL_LOGO_URL', ''); });
 beforeEach(() => { sent.length = 0; provider.sendTransactionalEmail.mockClear(); });
 
 describe('resolveEmailLogoUrl', () => {
+  it('uses the canonical storefront logo in production', () => {
+    expect(resolveEmailLogoUrl(undefined, {
+      NODE_ENV: 'production',
+      COMMERCE_EMAIL_ORIGIN: 'http://localhost:3000',
+      FRONTEND_URL: 'http://localhost:3000',
+    })).toBe('https://electrohub-commerce.vercel.app/brand/electrohub-email-logo.png');
+  });
   it('derives the logo from the configured public origin, never from a hard-coded host', () => {
     expect(resolveEmailLogoUrl('https://shop.example.com/some/path', {})).toBe('https://shop.example.com/brand/electrohub-email-logo.png');
     expect(resolveEmailLogoUrl(undefined, { FRONTEND_URL: 'https://a.example' })).toBe('https://a.example/brand/electrohub-email-logo.png');
@@ -50,12 +57,18 @@ describe('renderEmailHeader', () => {
 
   it('falls back to the text wordmark (no broken image) when no trustworthy origin is configured', () => {
     vi.stubEnv('FRONTEND_URL', '');
+    vi.stubEnv('COMMERCE_EMAIL_ORIGIN', '');
+    vi.stubEnv('EMAIL_LOGO_URL', '');
     try {
       const html = renderEmailHeader();
       expect(html).not.toContain('<img');
       expect(html).toContain('data-brand-logo="electrohub-text"');
       expect(html).toContain('aria-label="ElectroHub"');
-    } finally { vi.stubEnv('FRONTEND_URL', ORIGIN); }
+    } finally {
+      vi.stubEnv('FRONTEND_URL', ORIGIN);
+      vi.stubEnv('COMMERCE_EMAIL_ORIGIN', ORIGIN);
+      vi.stubEnv('EMAIL_LOGO_URL', '');
+    }
   });
 
   it('keeps a renamed store\'s identity, escaped, and omits the line for the default name', () => {

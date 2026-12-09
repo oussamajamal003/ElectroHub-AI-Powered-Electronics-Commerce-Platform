@@ -23,6 +23,8 @@ const otp = vi.hoisted(() => ({
   getLatestChallengeIdByUserAndDestination: vi.fn(),
   verifyEmailOtpWithOutcome: vi.fn(),
   resendChallenge: vi.fn(),
+  verifyPendingRegistrationOtp: vi.fn(async () => ({ outcome: 'OTP_INVALID' as const })),
+  resendPendingRegistrationOtp: vi.fn(async () => ({ found: false })),
 }));
 const mail = vi.hoisted(() => ({
   sendAccountVerificationOtp: vi.fn(),

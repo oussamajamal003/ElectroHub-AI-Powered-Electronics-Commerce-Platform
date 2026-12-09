@@ -19,6 +19,15 @@ Deployment: `docker-compose.yml` defines a supervised `commerce-email-worker` se
 Start: `npm run email:worker` (add `--once` for a single bounded pass). On startup the worker logs `email_worker_permission` with the resolved
 identity and reason; it refuses to start unless that permission is allowed, and never runs under `npm run dev`.
 
+For a reviewed one-time dispatch limited to specific existing orders, use `npm run email:worker -- --once --email-only --order-ids=<order-uuid>[,<order-uuid>...]`.
+Order scope is accepted only with both `--once` and `--email-only`; it limits claims and expired-lease recovery to those orders, disables push dispatch,
+and skips global Brevo delivery reconciliation. Verify each scoped outbox row, recipient, order, and payment before invoking it. The normal shared-database
+live-target approval still applies. This bounded command is not a replacement for a continuously supervised production worker.
+
+If a worker loses its provider acknowledgement and the outbox becomes `UNCERTAIN`, `npm run email:reconcile-uncertain -- --outbox-id=<uuid>` reads the matching
+Brevo transaction events for that recipient and attempt window. It commits reconciliation only when exactly one matching tagged request and delivered event
+exist for the same provider message ID; it never sends, retries, edits the immutable attempt record, or scans other outbox rows.
+
 ## Development runtime (normal startup is enough)
 
 For the main port 3000/5000 application, prefer `npm run dev:stack:supervised:email` (the named form of `npm run dev:stack:supervised -- --allow-email-allowlist`) from the repository root after configuring the approved allowlist and an empty sendable backlog. It wraps the existing checkout supervisor, starts Vite, and supervises the separate email worker without a general payment-recovery runner. Without this explicit flag, commerce dispatch stays disabled. Events are still enqueued in that case and wait as `READY`; `npm run dev:stack:status` reports this and `npm run notifications:doctor` (read-only) shows the queue. **Every customer (owner-approved 2026-11-14):** `npm run dev:stack:supervised:live` / `npm run dev:stack:restart:live` start the same worker in `live` mode with delivery push. The flag is the per-start approval: the launcher sets `COMMERCE_EMAIL_LIVE_APPROVED_TARGET` to the database identity it has just verified (an env-file value is never inherited), requires the producer, `BREVO_API_KEY` and a trusted origin, and reports how many fresh (< 24 h) queued rows will send. Rows older than 24 h are still never claimed. Push uses an application-owned VAPID pair generated once into the gitignored `apps/backend/.cache/web-push-vapid.json` (never printed; deleting it invalidates existing browser subscriptions) with a public project URL as the VAPID subject. These commands send real mail to real customer addresses on the shared DEV database. See [development runtime](../11_Workflow/DEVELOPMENT_RUNTIME.md) for status, shutdown, restart and legacy-process ownership rules.

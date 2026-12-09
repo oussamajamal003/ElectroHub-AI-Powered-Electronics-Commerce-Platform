@@ -2,7 +2,7 @@
 
 ## Google OAuth (Task 02.4-C)
 
-Backend-only `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET` and `GOOGLE_REDIRECT_URI` enable customer Google sign-in. Register GOOGLE_REDIRECT_URI exactly in the Google Web application client's authorized redirects. Development uses `http://localhost:3000/api/auth/google/callback`; production must use HTTPS. The callback must share the configured FRONTEND_URL origin through the API proxy. Set a strong JWT_SECRET (at least 16 characters); it also authenticates the five-minute OAuth transaction cookie. No additional provider-token session or linking-token secret is needed. Leave Google variables empty to keep the provider unavailable safely. Never put the client secret in frontend/Vite configuration.
+Backend-only `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET` and `GOOGLE_REDIRECT_URI` enable customer Google sign-in. Register GOOGLE_REDIRECT_URI exactly in the Google Web application client's authorized redirects. Development uses `http://localhost:3000/api/auth/google/callback`; production uses `https://electrohub-commerce.vercel.app/api/auth/google/callback`, served through the Vercel `/api/*` rewrite to Render. The callback must share the configured FRONTEND_URL origin. Customer auth cookie-setting and refresh/logout requests use that same frontend proxy origin; normal REST and Socket.IO traffic continues to use the configured Render origin. Set a strong JWT_SECRET (at least 16 characters); it also authenticates the five-minute OAuth transaction cookie. No additional provider-token session or linking-token secret is needed. Leave Google variables empty to keep the provider unavailable safely. Never put the client secret in frontend/Vite configuration.
 
 ## 1. Purpose
 
@@ -138,6 +138,14 @@ Payment Confirmation
 ```
 
 The API key must remain server-side.
+
+## 8.1 Customer delivery push (Web Push)
+
+The authenticated customer notification setup endpoint exposes only `WEB_PUSH_VAPID_PUBLIC_KEY`; the private key must stay in the backend runtime environment. Configure `CUSTOMER_PUSH_ENABLED=true`, a matching VAPID public/private pair, `WEB_PUSH_VAPID_SUBJECT` (a valid `mailto:` or HTTPS contact URI), the trusted storefront origin in `COMMERCE_EMAIL_ORIGIN` (or `FRONTEND_URL`), and the exact `CUSTOMER_PUSH_APPROVED_TARGET`. The API logs only the names of missing or invalid settings, never their values.
+
+Generate a VAPID pair once, store it in the production secret manager, and keep it stable across redeployments. Rotating the pair requires customers' browsers to resubscribe. Do not set these values in `VITE_*` variables. The Render Blueprint leaves `CUSTOMER_PUSH_ENABLED` operator-managed; keep it `false` until both VAPID secrets and the production target approval are configured and the API deployment is ready.
+
+The API starts a bounded recovery runner for the durable customer push outbox after verifying the push tables exist; the existing `npm run email:worker --workspace=@electrohub/backend` process can also drain that same lease-fenced queue. In production, `CUSTOMER_PUSH_APPROVED_TARGET` must match the verified target identity (`supabase:yepfgjehdstlxbpespun/postgres` for the configured PROD project). The notification event is recorded transactionally with the legitimate `OUT_FOR_DELIVERY` transition; provider dispatch runs later, outside that transaction.
 
 ---
 
@@ -336,3 +344,13 @@ Environment configuration is complete when:
 ## Task 03.6 Stripe Test Mode
 
 Backend STRIPE_SECRET_KEY must be a Test Mode server key. STRIPE_WEBHOOK_SECRET authenticates exact raw webhook bytes; the local Stripe CLI supplies its current listener secret in memory. Frontend VITE_STRIPE_PUBLISHABLE_KEY is the matching publishable Test Mode key. Missing/unsupported configuration keeps payment unavailable safely. No raw key values belong in docs, logs, traces or fixtures. The durable runner shares the app's database/provider environment; build backend then run npm run payment:worker under supervision in Phase 06. PROD migration and application deployment are distinct gates; see [Payment Core](../05_Features/PAYMENT_CORE_03.6.md).
+
+## Task 06.3 production-origin and secret gate
+
+Production `FRONTEND_URL` and optional `COMMERCE_EMAIL_ORIGIN` must be exact public HTTPS origins. Startup validation screens syntax and literal/private-style hostnames; it does not prove DNS ownership or prevent a public-looking hostname resolving to a private address, which deployment preflight must verify. Google OAuth callback must use `FRONTEND_URL` with `/api/auth/google/callback`. The frontend currently uses same-origin `/api` and `/socket.io`; `VITE_API_URL` is not consumed and must not be used to imply split-origin support. The App Platform/VPS split remains blocked pending actual-host browser evidence; see [Task 06.3 implementation evidence](../09_Deployment/TASK_06.3_IMPLEMENTATION_EVIDENCE.md). Do not change refresh-cookie SameSite, CORS, CSRF, socket routing or OAuth origins without the approved architecture and browser tests.
+
+Keep three scopes separate: public `VITE_*` build inputs, server runtime/worker env files outside the checkout, and protected GitHub Environment migration credentials. Never put runtime or migration credentials in Vite, Docker build args/layers, Git, logs or public artifacts. Migration-only DB credentials do not belong in API or worker env files. `.env` and local variants remain ignored; only safe `*.example` templates are tracked.
+
+The backend Storage integration accepts `SUPABASE_SECRET_KEY` or the legacy `SUPABASE_SERVICE_ROLE_KEY` fallback. The code path and variable name do not prove a narrowly scoped Storage grant; verify effective privileges before any PROD use. No production values or grants were verified in Task 06.3.
+
+`ADMIN_BOOTSTRAP_ENABLED` remains `false` in the persistent runtime template. The one-time operator CLI requires a temporary explicit enablement, interactive TTY confirmation, exact PROD project identity, operator approval reference and a zero-admin database state; it does not expose an HTTP provisioning route. See [Production Administrator Bootstrap](PRODUCTION_ADMIN_BOOTSTRAP.md). The CLI was not run and no invitation was sent.

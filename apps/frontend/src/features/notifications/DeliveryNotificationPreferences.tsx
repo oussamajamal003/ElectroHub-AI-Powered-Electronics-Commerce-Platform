@@ -10,7 +10,7 @@ import styles from './DeliveryNotificationPreferences.module.scss';
  * What the customer can do right now, decided from the server's answer and this browser's own permission.
  * `unknown` is a failed lookup: nothing is claimed about availability until a check succeeds.
  */
-type Availability = 'checking' | 'enabled' | 'permission-required' | 'blocked' | 'setup-required' | 'configuration-unavailable' | 'temporary';
+type Availability = 'checking' | 'enabled' | 'permission-required' | 'blocked' | 'setup-required' | 'configuration-unavailable' | 'disabled' | 'temporary';
 
 const BADGES: Partial<Record<Availability, { label: string; tone: string | undefined }>> = {
   enabled: { label: 'On', tone: styles.badgeEnabled },
@@ -18,6 +18,7 @@ const BADGES: Partial<Record<Availability, { label: string; tone: string | undef
   blocked: { label: 'Permission blocked', tone: styles.badgeUnavailable },
   'setup-required': { label: 'Setup required', tone: styles.badgeReady },
   'configuration-unavailable': { label: 'Setup unavailable', tone: styles.badgeUnavailable },
+  disabled: { label: 'Paused', tone: styles.badgeUnavailable },
   temporary: { label: 'Temporarily unavailable', tone: styles.badgeUnavailable },
 };
 
@@ -26,6 +27,7 @@ const browserBlocked = () => typeof Notification !== 'undefined' && Notification
 export function DeliveryNotificationPreferences({ userId }: { userId: string }) {
   const supported = pushSupported();
   const [availability, setAvailability] = useState<Availability>('checking');
+  const [configurationIssues, setConfigurationIssues] = useState<string[]>([]);
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState('');
   const [error, setError] = useState(false);
@@ -34,19 +36,23 @@ export function DeliveryNotificationPreferences({ userId }: { userId: string }) 
   /** `announce` is set only for a check the customer asked for, so the result is spoken and visible even when nothing changed. */
   const refresh = useCallback(async (announce = false) => {
     setAvailability('checking');
+    setConfigurationIssues([]);
     setError(false);
     setMessage('');
     try {
       const state = await pushStatus(userId);
+      setConfigurationIssues(state.configurationIssues ?? []);
       const permission = typeof Notification === 'undefined' ? 'unsupported' : Notification.permission;
       const next: Availability = permission === 'denied' ? 'blocked'
         : permission === 'default' ? 'permission-required'
-          : state.enabled ? 'enabled' : !state.available ? 'configuration-unavailable' : 'setup-required';
+          : state.enabled ? 'enabled' : state.availability === 'disabled' ? 'disabled'
+            : !state.available ? 'configuration-unavailable' : 'setup-required';
       setAvailability(next);
       if (announce) setMessage(next === 'blocked' ? 'Checked just now: this browser is still blocking notifications.'
           : next === 'enabled' ? 'Checked just now: delivery notifications are on for this browser.'
             : next === 'permission-required' ? 'Checked just now: browser permission is still required.'
               : next === 'configuration-unavailable' ? 'Checked just now: server notification setup is unavailable.'
+                : next === 'disabled' ? 'Checked just now: delivery notifications are turned off by the service operator.'
                 : next === 'setup-required' ? 'Checked just now: browser permission is granted; finish device setup to enable alerts.' : '');
     } catch (failure) {
       if (browserBlocked()) {
@@ -140,7 +146,12 @@ export function DeliveryNotificationPreferences({ userId }: { userId: string }) 
           <p><strong>Browser permission is granted; device setup is still required.</strong> Finish setup to create and link this browser’s push subscription. Order emails remain on separately.</p>
         </div>}
         {availability === 'configuration-unavailable' && <div className={clsx(styles.notice, styles.noticeUnavailable)} role="status">
-          <p><strong>Server notification setup is unavailable.</strong> Try again after the service configuration is restored; order emails remain unaffected.</p>
+          <p><strong>Server notification setup is unavailable.</strong> {configurationIssues.length
+            ? <>Backend setup needs: {configurationIssues.join(', ')}. Try again after it is corrected.</>
+            : 'Ask the service operator to check the push configuration.'} Order emails remain unaffected.</p>
+        </div>}
+        {availability === 'disabled' && <div className={clsx(styles.notice, styles.noticeUnavailable)} role="status">
+          <p><strong>Delivery notifications are currently turned off by the service operator.</strong> You can check again later; order emails remain unaffected.</p>
         </div>}
         {availability === 'temporary' && <div className={clsx(styles.notice, styles.noticeUnavailable)} role="status">
           <p><strong>Notifications are temporarily unavailable.</strong> Setup could not be completed. Retry in a moment; order emails remain unaffected.</p>
@@ -154,13 +165,14 @@ export function DeliveryNotificationPreferences({ userId }: { userId: string }) 
                     : availability === 'blocked' ? 'Browser permission is blocked.'
                       : availability === 'setup-required' ? 'Browser permission is granted; no active account subscription is linked.'
                         : availability === 'configuration-unavailable' ? 'Server push configuration is unavailable.'
+                          : availability === 'disabled' ? 'Delivery notifications are turned off by the service operator.'
                       : 'Notifications are not active on this browser.'}
           </div>
           <div className={styles.actions}>
-            {availability !== 'blocked' && <Button type="button" disabled={busy || checking || !canChange} onClick={() => void change()}>
+            {availability !== 'blocked' && availability !== 'disabled' && <Button type="button" disabled={busy || checking || !canChange} onClick={() => void change()}>
               {checking ? 'Checking notifications…' : busy ? 'Updating…' : enabled ? 'Turn off notifications' : availability === 'temporary' || availability === 'configuration-unavailable' ? 'Retry notifications setup' : availability === 'setup-required' ? 'Finish notification setup' : 'Enable delivery notifications'}
             </Button>}
-            {(availability === 'temporary' || availability === 'blocked' || availability === 'configuration-unavailable') &&
+            {(availability === 'temporary' || availability === 'blocked' || availability === 'configuration-unavailable' || availability === 'disabled') &&
               <Button variant="outline" type="button" disabled={busy} onClick={() => void refresh(true)}>Check again</Button>}
           </div>
         </div>

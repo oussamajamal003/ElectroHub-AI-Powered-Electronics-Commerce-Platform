@@ -117,6 +117,80 @@ function trackConsoleErrors(page: Page) {
 // ─── Theme switching, persistence and the header toggles ─────────────────────────────────────────
 
 test.describe('theme preference and header toggles', () => {
+  test('moves the theme toggle into the profile menu only on small mobile', async ({ page }) => {
+    await installDarkModeApi(page, { customer: true });
+    await page.setViewportSize({ width: 440, height: 956 });
+    await page.goto('/products');
+    await expect(page.getByRole('heading', { name: 'All Products' })).toBeVisible();
+
+    const banner = page.getByRole('banner');
+    await expect(banner.getByRole('button', { name: 'Switch to dark mode' })).toBeHidden();
+    const profile = page.getByRole('button', { name: 'Account menu for Dana Dark' });
+    await profile.click();
+    const darkMode = page.getByRole('menuitem', { name: 'Switch to dark mode' });
+    await expect(darkMode).toBeVisible();
+    await expect(darkMode).toHaveText('Dark Mode');
+    await expect(darkMode.locator('svg')).toHaveClass(/lucide-moon/);
+    await expect(darkMode.locator('svg')).toHaveAttribute('width', '15');
+
+    const account = page.getByRole('menuitem', { name: 'My Account' });
+    const rowStyle = async (item: typeof darkMode) => item.evaluate(element => {
+      const style = getComputedStyle(element);
+      const icon = element.querySelector('svg')!.getBoundingClientRect();
+      const label = element.querySelector('span')!.getBoundingClientRect();
+      const row = element.getBoundingClientRect();
+      return {
+        x: row.x,
+        width: row.width,
+        height: row.height,
+        padding: style.padding,
+        fontFamily: style.fontFamily,
+        fontSize: style.fontSize,
+        fontWeight: style.fontWeight,
+        lineHeight: style.lineHeight,
+        alignItems: style.alignItems,
+        borderTopWidth: style.borderTopWidth,
+        borderTopStyle: style.borderTopStyle,
+        backgroundColor: style.backgroundColor,
+        iconWidth: icon.width,
+        iconLabelGap: label.x - icon.right,
+      };
+    });
+    expect(await rowStyle(darkMode)).toEqual(await rowStyle(account));
+
+    await darkMode.hover();
+    const themeHover = await darkMode.evaluate(element => getComputedStyle(element).backgroundColor);
+    await account.hover();
+    const accountHover = await account.evaluate(element => getComputedStyle(element).backgroundColor);
+    expect(themeHover).toBe(accountHover);
+
+    await darkMode.focus();
+    const themeFocus = await darkMode.evaluate(element => getComputedStyle(element).backgroundColor);
+    await account.focus();
+    const accountFocus = await account.evaluate(element => getComputedStyle(element).backgroundColor);
+    expect(themeFocus).toBe(accountFocus);
+
+    await darkMode.click();
+    await expect.poll(() => appliedTheme(page)).toBe('dark');
+
+    await profile.click();
+    const lightMode = page.getByRole('menuitem', { name: 'Switch to light mode' });
+    await expect(lightMode).toBeVisible();
+    await expect(lightMode).toHaveText('Light Mode');
+    await expect(lightMode.locator('svg')).toHaveClass(/lucide-sun/);
+    await expect(lightMode.locator('svg')).toHaveAttribute('width', '15');
+    await lightMode.click();
+    await expect.poll(() => appliedTheme(page)).toBe('light');
+
+    for (const width of [768, 1024]) {
+      await page.setViewportSize({ width, height: 844 });
+      await expect(banner.getByRole('button', { name: 'Switch to dark mode' })).toBeVisible();
+      await profile.click();
+      await expect(page.getByRole('menuitem', { name: 'Switch to dark mode' })).toHaveCount(0);
+      await page.keyboard.press('Escape');
+    }
+  });
+
   test('customer header toggle switches instantly, survives navigation, reload and the storefront ↔ admin transition', async ({ page }) => {
     const errors = trackConsoleErrors(page);
     await installDarkModeApi(page, { customer: true, admin: true });
@@ -265,21 +339,31 @@ test.describe('theme preference and header toggles', () => {
 // ─── Responsive placement and layout stability ───────────────────────────────────────────────────
 
 test.describe('responsive header placement', () => {
-  for (const width of [320, 390, 768, 1024, 1440, 1920]) {
-    test(`${width}px: toggle visible in both headers, no overflow and no theme-induced layout shift`, async ({ page }) => {
+  for (const width of [320, 390, 440, 768, 1024, 1440, 1920]) {
+    test(`${width}px: theme toggle placement, no overflow and no theme-induced layout shift`, async ({ page }) => {
       await page.setViewportSize({ width, height: 900 });
       for (const route of ['/products', '/admin/orders']) {
         await open(page, route, 'light');
         const header = route.startsWith('/admin') ? page.locator('[data-admin-header]') : page.getByRole('banner');
         const toggle = header.locator('[data-theme-toggle]');
-        await expect(toggle).toBeVisible();
-        const box = (await toggle.boundingBox())!;
-        expect(box.x).toBeGreaterThanOrEqual(0);
-        expect(box.x + box.width).toBeLessThanOrEqual(width);
-        expect(box.width).toBeGreaterThanOrEqual(width <= 820 && !route.startsWith('/admin') ? 32 : 40);
+        const mobileCustomer = width <= 480 && !route.startsWith('/admin');
+        if (mobileCustomer) {
+          await expect(toggle).toBeHidden();
+        } else {
+          await expect(toggle).toBeVisible();
+          const box = (await toggle.boundingBox())!;
+          expect(box.x).toBeGreaterThanOrEqual(0);
+          expect(box.x + box.width).toBeLessThanOrEqual(width);
+          expect(box.width).toBeGreaterThanOrEqual(width <= 820 && !route.startsWith('/admin') ? 32 : 40);
+        }
         const lightLayout = await header.evaluate(element => Array.from(element.querySelectorAll('a, button')).map(node => node.getBoundingClientRect())
           .map(rect => `${Math.round(rect.x)},${Math.round(rect.y)},${Math.round(rect.width)},${Math.round(rect.height)}`));
-        await toggle.click();
+        if (mobileCustomer) {
+          await header.getByRole('button', { name: 'Account menu for Dana Dark' }).click();
+          await page.getByRole('menuitem', { name: 'Switch to dark mode' }).click();
+        } else {
+          await toggle.click();
+        }
         expect(await appliedTheme(page)).toBe('dark');
         const darkLayout = await header.evaluate(element => Array.from(element.querySelectorAll('a, button')).map(node => node.getBoundingClientRect())
           .map(rect => `${Math.round(rect.x)},${Math.round(rect.y)},${Math.round(rect.width)},${Math.round(rect.height)}`));

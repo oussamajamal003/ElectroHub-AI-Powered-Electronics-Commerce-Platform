@@ -128,7 +128,10 @@ describe('1. Customer Registration — POST /api/auth/register', () => {
       .send(testCustomer);
 
     expect(res.status).toBe(409);
-    expect(res.body.error).toBe('Email already registered');
+    expect(res.body.error).toEqual({
+      code: 'EMAIL_ALREADY_REGISTERED',
+      message: 'An account with this email already exists. Please sign in or use the password recovery option.',
+    });
   }, 30000);
 
   it('1c. Returns 400 for missing required fields', async () => {
@@ -262,6 +265,7 @@ describe('5. POST /api/auth/customer/refresh — Refresh token rotation', () => 
     // Use cookie on refresh endpoint
     const refreshRes = await request(app)
       .post('/api/auth/customer/refresh')
+      .set('Origin', 'http://localhost:3000')
       .set('Cookie', refreshCookie!.split(';')[0]);
 
     expect(refreshRes.status).toBe(200);
@@ -272,7 +276,7 @@ describe('5. POST /api/auth/customer/refresh — Refresh token rotation', () => 
   }, 20000);
 
   it('5b. Returns 401 when no refresh cookie is provided', async () => {
-    const res = await request(app).post('/api/auth/customer/refresh');
+    const res = await request(app).post('/api/auth/customer/refresh').set('Origin', 'http://localhost:3000');
     expect(res.status).toBe(401);
     expect(res.body.error).toMatch(/missing/i);
   }, 10000);
@@ -280,6 +284,7 @@ describe('5. POST /api/auth/customer/refresh — Refresh token rotation', () => 
   it('5c. Returns 401 when an invalid/garbage refresh token is provided', async () => {
     const res = await request(app)
       .post('/api/auth/customer/refresh')
+      .set('Origin', 'http://localhost:3000')
       .set('Cookie', 'electrohub_customer_refresh=invalidgarbagetoken');
 
     expect(res.status).toBe(401);
@@ -299,6 +304,7 @@ describe('6. POST /api/auth/customer/logout', () => {
 
     const logoutRes = await request(app)
       .post('/api/auth/customer/logout')
+      .set('Origin', 'http://localhost:3000')
       .set('Cookie', refreshCookie!.split(';')[0]);
 
     expect(logoutRes.status).toBe(200);
@@ -314,7 +320,7 @@ describe('6. POST /api/auth/customer/logout', () => {
   }, 20000);
 
   it('6b. Logout succeeds even when no cookie is provided (idempotent)', async () => {
-    const res = await request(app).post('/api/auth/customer/logout');
+    const res = await request(app).post('/api/auth/customer/logout').set('Origin', 'http://localhost:3000');
     expect(res.status).toBe(200);
   }, 10000);
 });
@@ -384,7 +390,7 @@ describe('9. Password security and session invalidation', () => {
       .set('Authorization', `Bearer ${login.body.accessToken}`)
       .send({ currentPassword: testCustomer.password, newPassword: 'Changed#Test2026' });
     expect(changed.status).toBe(200);
-    expect((await request(app).post('/api/auth/customer/refresh').set('Cookie', oldCookie)).status).toBe(401);
+    expect((await request(app).post('/api/auth/customer/refresh').set('Origin', 'http://localhost:3000').set('Cookie', oldCookie)).status).toBe(401);
     expect((await request(app).post('/api/auth/login').send({ email: testCustomer.email, password: testCustomer.password })).status).toBe(401);
     expect((await request(app).post('/api/auth/login').send({ email: testCustomer.email, password: 'Changed#Test2026' })).status).toBe(200);
 
@@ -414,7 +420,7 @@ describe('9. Password security and session invalidation', () => {
       resetToken: verifiedOtp.body.resetToken, newPassword: 'Recovered#Test2026',
     });
     expect(reset.status).toBe(200);
-    expect((await request(app).post('/api/auth/customer/refresh').set('Cookie', oldCookie)).status).toBe(401);
+    expect((await request(app).post('/api/auth/customer/refresh').set('Origin', 'http://localhost:3000').set('Cookie', oldCookie)).status).toBe(401);
     expect((await request(app).post('/api/auth/login').send({ email: testCustomer.email, password: 'Changed#Test2026' })).status).toBe(401);
     expect((await request(app).post('/api/auth/login').send({ email: testCustomer.email, password: 'Recovered#Test2026' })).status).toBe(200);
     expect((await request(app).post('/api/auth/reset-password').set('X-Forwarded-For', '198.51.100.44').send({
@@ -615,7 +621,7 @@ describe('10. Task 02.4-B: OTP Expiration (60s) and Registration Email Delivery 
         lastName: 'Attempt',
       });
     expect(duplicateRes.status).toBe(409);
-    expect(duplicateRes.body.error).toBe('Email already registered');
+    expect(duplicateRes.body.error).toMatchObject({ code: 'EMAIL_ALREADY_REGISTERED' });
 
     // Ensure only 1 user exists
     const userCount = await prisma.user.count({ where: { email: failureTestEmail } });

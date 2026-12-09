@@ -27,6 +27,11 @@ export default defineConfig(({ command }) => {
           manualChunks(id) {
             const normalizedId = id.replaceAll('\\', '/');
             if (/\/node_modules\/(react|react-dom|scheduler|zod)(\/|$)/.test(normalizedId)) return 'core-vendor';
+            if (/\/node_modules\/(react-router-dom|react-router|@tanstack\/react-query|@tanstack\/query-core)(\/|$)/.test(normalizedId)) {
+              return 'router-query-vendor';
+            }
+            if (/\/node_modules\/framer-motion(\/|$)/.test(normalizedId)) return 'motion-vendor';
+            if (/\/node_modules\/(@radix-ui|lucide-react)(\/|$)/.test(normalizedId)) return 'ui-vendor';
           },
         },
       },

@@ -48,6 +48,18 @@ async function assertPasswordHashUnchanged(transaction: Prisma.TransactionClient
 }
 
 export class AuthRepository {
+  /** Resolve whether a normalized address is unavailable for customer registration.
+   * Role and invitation state remain server-side; callers receive only a generic conflict.
+   */
+  async isEmailUnavailableForCustomerRegistration(email: string): Promise<boolean> {
+    const [user, pendingEmail, invitation] = await Promise.all([
+      prisma.user.findFirst({ where: { email: { equals: email, mode: 'insensitive' } }, select: { id: true } }),
+      prisma.user.findFirst({ where: { pendingEmail: { equals: email, mode: 'insensitive' } }, select: { id: true } }),
+      prisma.adminInvitation.findFirst({ where: { email: { equals: email, mode: 'insensitive' }, status: 'PENDING', expiresAt: { gt: new Date() } }, select: { id: true } }),
+    ]);
+    return Boolean(user || pendingEmail || invitation);
+  }
+
   /**
    * Find a user by their email address.
    */

@@ -25,8 +25,9 @@ function boundedSignal(signal: AbortSignal, ms: number) {
 
 /**
  * Checkout was re-entered with an empty active Cart after a purchase was submitted from it. That Cart is empty on purpose
- * (the items belong to the submitted purchase), so this shows the purchase itself from its authoritative status. It only
- * reads: it never submits, reconciles, creates a PaymentIntent, or copies the purchase's items into the active Cart.
+ * (the items belong to the submitted purchase), so this shows the purchase itself from its authoritative status. It never
+ * submits a new payment, creates a PaymentIntent, or copies the purchase's items into the active Cart. An explicit status
+ * check may ask the backend to reconcile this owned attempt using its existing provider intent.
  * `fallback` is the ordinary empty-Cart view, used only once the server says this purchase is not ours to restore.
  */
 export function RestoredPurchase({ attemptId, scope, userId, fallback }: { attemptId: string; scope: CheckoutScope; userId: string; fallback: ReactNode }) {
@@ -94,7 +95,14 @@ export function RestoredPurchase({ attemptId, scope, userId, fallback }: { attem
         <Link className={styles.secondaryLink} to="/cart">Return to Cart</Link>
       </div></section></div>;
   }
-  const check = async () => { setChecking(true); try { await status.refetch(); } finally { setChecking(false); } };
+  const check = async () => {
+    if (checking) return;
+    setChecking(true);
+    try {
+      await apiClient(`${endpoint}/${attemptId}/reconcile`, { method: 'POST', data: {} });
+      await status.refetch();
+    } finally { setChecking(false); }
+  };
   return <div className={styles.recoveryWrapper}>
     <PaymentRecovery outcome={outcome} message="" pending={checking} onCheck={() => void check()}
       onRetry={() => { forgetSubmittedPurchase(userId, scope); navigate('/checkout?step=payment', { state: { retryPurchase: outcome.attemptId } }); }}

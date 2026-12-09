@@ -17,6 +17,8 @@ import { startRealtimeMetricsLog } from './sockets/realtime-metrics.js';
 import { assertSimulationBootConfig, simulationAvailability } from './services/delivery-simulation/simulation.config.js';
 import { deliverySimulation } from './services/delivery-simulation/delivery-simulation.runner.js';
 import { startStockAlertRecoveryRunner } from './services/stock-alert.runtime.js';
+import { CustomerPushDispatcher, realPushTransport, pushDispatchAllowed } from './services/customer-push.dispatcher.js';
+import { startCustomerPushRecoveryRunner } from './customer-push-runner.js';
 
 const PORT = env.PORT;
 let stopRecovery: (() => Promise<void>) | null = null;
@@ -24,6 +26,8 @@ let stopRecommendationRetention: (() => Promise<void>) | null = null;
 let stopDeletionNoticeRetry: (() => void) | null = null;
 let stopAdminEmailChangeNoticeRetry: (() => void) | null = null;
 let stopStockAlertRecovery: (() => void) | null = null;
+let stopCustomerPushRecovery: (() => Promise<void>) | null = null;
+let customerPushDispatchAllowed = false;
 installFatalLogging();
 // Task 04.6: a partial or out-of-range DELIVERY_ORIGIN_* configuration refuses to boot; unset leaves the map off.
 logger.info('Delivery map origin resolved', { event: 'delivery.map.origin_resolved', configured: deliveryOrigin() !== null });
@@ -37,9 +41,13 @@ logger.info('Server starting', { operation: 'server.starting' });
     target: isolation.target, identity: isolation.identity, reason: isolation.reason });
   logCommerceEmailRuntime('api');
   const push = pushConfig();
+  customerPushDispatchAllowed = pushDispatchAllowed({ kind: isolation.target, identity: isolation.identity });
+  const configurationIssues = [...push.configurationIssues];
+  if (push.enabled && process.env.npm_lifecycle_event !== 'dev' && isolation.target !== 'disposable' &&
+    process.env.CUSTOMER_PUSH_APPROVED_TARGET !== isolation.identity) configurationIssues.push('CUSTOMER_PUSH_APPROVED_TARGET');
   logger[push.enabled ? 'info' : 'warn']('Customer push configuration resolved', {
-    event: 'customer_push.configuration_resolved', enabled: push.enabled, configured: push.configured,
-    availability: push.availability,
+    event: 'customer_push.configuration_resolved', enabled: push.enabled, dispatchAllowed: customerPushDispatchAllowed,
+    configured: push.configured, availability: push.availability, configurationIssues,
   });
 }
 
@@ -94,6 +102,27 @@ export const server = app.listen(PORT, async () => {
   if (!shuttingDown) stopDeletionNoticeRetry = startDeletionNoticeRetry();
   if (!shuttingDown) stopAdminEmailChangeNoticeRetry = startAdminEmailChangeNoticeRetry();
   if (!shuttingDown) stopStockAlertRecovery = startStockAlertRecoveryRunner();
+  if (!shuttingDown && customerPushDispatchAllowed) {
+    const dispatcher = new CustomerPushDispatcher(prisma, realPushTransport());
+    let schemaReady = false;
+    stopCustomerPushRecovery = startCustomerPushRecoveryRunner({
+      runBatch: async () => {
+        if (!schemaReady) {
+          const [{ present }] = await prisma.$queryRaw<{ present: boolean }[]>`
+            SELECT to_regclass('public.customer_push_subscriptions') IS NOT NULL
+              AND to_regclass('public.customer_push_deliveries') IS NOT NULL AS present`;
+          if (!present) {
+            const error = new Error('Customer push schema is not migrated.');
+            error.name = 'CustomerPushSchemaNotReady';
+            throw error;
+          }
+          schemaReady = true;
+        }
+        return dispatcher.runBatch();
+      },
+    });
+    logger.info('Customer push recovery runner started.', { event: 'customer_push.recovery_started' });
+  }
   if (isDbReady && !shuttingDown) {
     deliverySimulation.recoverOrphans().catch(() => logger.warn('Delivery simulation recovery failed', { event: 'delivery.simulation.recovery_failed' }));
   }
@@ -113,6 +142,7 @@ export const gracefulShutdown = (signal: string) => {
   // its shared pool. The existing shutdown deadline still bounds the process.
   const recoveryStopped = stopRecovery?.();
   const retentionStopped = stopRecommendationRetention?.();
+  const customerPushStopped = stopCustomerPushRecovery?.();
   stopDeletionNoticeRetry?.();
   stopAdminEmailChangeNoticeRetry?.();
   stopStockAlertRecovery?.();
@@ -143,6 +173,7 @@ export const gracefulShutdown = (signal: string) => {
     try {
       await recoveryStopped;
       await retentionStopped;
+      await customerPushStopped;
       await prisma.$disconnect();
       logger.info('Database connection pool closed cleanly.', { event: 'db.disconnected' });
     } catch (dbErr) {

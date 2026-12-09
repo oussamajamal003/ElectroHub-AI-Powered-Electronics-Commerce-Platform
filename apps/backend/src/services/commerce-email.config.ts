@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { resolveCustomerEmailOrigin } from '../emails/customer-origin.js';
 
 /**
  * Task 03.8 commerce email settings. Parsed from the process environment on demand (no import-time side effects), validated,
@@ -107,13 +108,14 @@ export function commerceEmailConfig(source: NodeJS.ProcessEnv = process.env): Co
   const parsed = schema.safeParse(source);
   if (!parsed.success) throw new Error(`Invalid commerce email configuration (${Object.keys(parsed.error.flatten().fieldErrors).join(', ')})`);
   const value = parsed.data;
+  const origin = resolveCustomerEmailOrigin(source);
   const config: CommerceEmailConfig = {
     enqueueEnabled: value.COMMERCE_EMAIL_ENQUEUE_ENABLED, dispatchEnabled: value.COMMERCE_EMAIL_DISPATCH_ENABLED,
     sendMode: value.COMMERCE_EMAIL_SEND_MODE, allowedRecipients: value.COMMERCE_EMAIL_ALLOWED_RECIPIENTS,
-    origin: trustedOrigin(value.COMMERCE_EMAIL_ORIGIN ?? value.FRONTEND_URL, value.NODE_ENV),
+    origin,
     captureDir: value.COMMERCE_EMAIL_CAPTURE_DIR ?? null,
     imageSources: imageSources(value.COMMERCE_EMAIL_IMAGE_HOSTS, value.CLOUDINARY_URL,
-      trustedOrigin(value.COMMERCE_EMAIL_ORIGIN ?? value.FRONTEND_URL, value.NODE_ENV), value.NODE_ENV,
+      origin, value.NODE_ENV,
       value.SUPABASE_URL, value.SUPABASE_PROJECT_REF),
     batchSize: value.COMMERCE_EMAIL_BATCH_SIZE, concurrency: value.COMMERCE_EMAIL_CONCURRENCY, pollMs: value.COMMERCE_EMAIL_POLL_MS,
     providerTimeoutMs: value.COMMERCE_EMAIL_PROVIDER_TIMEOUT_MS, leaseMs: value.COMMERCE_EMAIL_LEASE_MS,

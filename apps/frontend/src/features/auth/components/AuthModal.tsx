@@ -133,7 +133,6 @@ export function AuthModal({
     confirmPassword: '',
   });
   const [registerError, setRegisterError] = useState('');
-  const [registeredEmailConflict, setRegisteredEmailConflict] = useState(false);
 
   useEffect(() => {
     if (!isAuthenticated) return;
@@ -151,7 +150,6 @@ export function AuthModal({
       setLoginError('');
       setLoginSuccess('');
       setRegisterError('');
-      setRegisteredEmailConflict(false);
       setLoginEmailError('');
       setLoginPasswordError('');
       setLoginSubmitted(false);
@@ -200,7 +198,6 @@ export function AuthModal({
     setLoginError('');
     setLoginSuccess('');
     setRegisterError('');
-    setRegisteredEmailConflict(false);
     setLoginEmailError('');
     setLoginPasswordError('');
     setLoginSubmitted(false);
@@ -401,7 +398,6 @@ export function AuthModal({
 
     setRegisterSubmitted(true);
     setRegisterError('');
-    setRegisteredEmailConflict(false);
     setRegisterTouched({
       fullName: true,
       email: true,
@@ -454,10 +450,9 @@ export function AuthModal({
         navigate(from, { replace: true });
       }
     } catch (err: unknown) {
-      const emailAlreadyRegistered = err instanceof ApiError && err.status === 409 && /email already registered/i.test(err.message);
-      setRegisteredEmailConflict(emailAlreadyRegistered);
+      const emailAlreadyRegistered = err instanceof ApiError && err.status === 409 && err.code === 'EMAIL_ALREADY_REGISTERED';
       setRegisterError(emailAlreadyRegistered
-        ? 'This email is already linked to an ElectroHub account. Customer registration cannot create an administrator account. If you were invited to the Admin Portal, use Admin sign-in to continue. Otherwise, sign in to your customer account.'
+        ? 'An account with this email already exists. Please sign in or use the password recovery option.'
         : normalizeErrorMessage(err));
     } finally {
       setIsLoading(false);
@@ -691,8 +686,8 @@ export function AuthModal({
         </div>
 
         {(mode === 'login' || mode === 'register' || mode === 'googleLink') && (
-          <GoogleAuthButton disabled={isLoading} onBusyChange={setIsLoading} onLinkingChange={linking => setMode(linking ? 'googleLink' : 'login')} onSuccess={async () => {
-            await finishGoogle();
+          <GoogleAuthButton disabled={isLoading} onBusyChange={setIsLoading} onLinkingChange={linking => setMode(linking ? 'googleLink' : 'login')} onSuccess={async correlationId => {
+            await finishGoogle(correlationId);
             onAuthenticated?.();
             onOpenChange(false);
             navigate(from);
@@ -906,7 +901,6 @@ export function AuthModal({
             {registerError && (
               <Alert variant="error" className={styles.alert}>
                 {registerError}
-                {registeredEmailConflict && <p><Link to="/admin/login" onClick={() => onOpenChange(false)}>Go to Admin sign-in</Link></p>}
               </Alert>
             )}
 
